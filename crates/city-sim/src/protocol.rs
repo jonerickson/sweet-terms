@@ -2,7 +2,11 @@
 //!
 //! Every frame is little-endian and starts with a 12-byte [`FrameHeader`].
 
+use crate::world::Depart;
+
 pub const HEADER_LEN: usize = 12;
+const SECTION_HEADER_LEN: usize = 4;
+const MAX_SECTION_LEN: usize = 0x00FF_FFFF;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -42,10 +46,22 @@ pub struct FrameHeader {
     pub len: u32,
 }
 
+/// The parts of a [`FrameKind::Tick`] frame. Each is prefixed by its kind and a 24-bit length,
+/// so a reader skips kinds it does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SectionKind {
+    Departs = 1,
+    /// One byte for each departure in the section before it: what the citizen is going out to
+    /// buy, as `Depart::errand`. Left out of a tick in which nobody set off for a shop.
+    Errands = 2,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
     Truncated,
     UnknownKind(u8),
+    Malformed,
 }
 
 impl FrameHeader {
@@ -91,9 +107,254 @@ pub fn frame(kind: FrameKind, epoch: u16, tick: u32, payload: &[u8]) -> Vec<u8> 
     bytes
 }
 
+/// A tick frame carrying the citizens who set off this tick.
+///
+/// Each departure is the agent as a LEB128 delta from the previous one (so `departs` must be
+/// ordered by agent), the destination as `u16`, and the speed as `u8`.
+///
+/// # Panics
+///
+/// Panics when the departures exceed a section's 24-bit length, about three million citizens
+/// setting off in a single tick.
+pub fn tick_frame(epoch: u16, tick: u32, departs: &[Depart]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(SECTION_HEADER_LEN + departs.len() * 5);
+    payload.extend_from_slice(&[SectionKind::Departs as u8, 0, 0, 0]);
+
+    let mut previous = 0;
+    for depart in departs {
+        write_varint(&mut payload, depart.agent - previous);
+        payload.extend_from_slice(&depart.dest.to_le_bytes());
+        payload.push(depart.speed);
+        previous = depart.agent;
+    }
+
+    let len = payload.len() - SECTION_HEADER_LEN;
+    assert!(len <= MAX_SECTION_LEN, "a section's length fits in 24 bits");
+    payload[1..SECTION_HEADER_LEN].copy_from_slice(&(len as u32).to_le_bytes()[..3]);
+
+    if departs.iter().any(|depart| depart.errand != 0) {
+        payload.push(SectionKind::Errands as u8);
+        payload.extend_from_slice(&(departs.len() as u32).to_le_bytes()[..3]);
+        payload.extend(departs.iter().map(|depart| depart.errand));
+    }
+
+    frame(FrameKind::Tick, epoch, tick, &payload)
+}
+
+pub fn decode_tick(bytes: &[u8]) -> Result<(FrameHeader, Vec<Depart>), DecodeError> {
+    let header = FrameHeader::decode(bytes)?;
+    let mut payload = bytes
+        .get(HEADER_LEN..HEADER_LEN + header.len as usize)
+        .ok_or(DecodeError::Truncated)?;
+    let mut departs = Vec::new();
+
+    while !payload.is_empty() {
+        let section = payload.get(..SECTION_HEADER_LEN).ok_or(DecodeError::Truncated)?;
+        let len = u32::from_le_bytes([section[1], section[2], section[3], 0]) as usize;
+        let body = payload
+            .get(SECTION_HEADER_LEN..SECTION_HEADER_LEN + len)
+            .ok_or(DecodeError::Truncated)?;
+
+        if section[0] == SectionKind::Departs as u8 {
+            read_departs(body, &mut departs)?;
+        } else if section[0] == SectionKind::Errands as u8 {
+            if body.len() != departs.len() {
+                return Err(DecodeError::Malformed);
+            }
+            for (depart, &errand) in departs.iter_mut().zip(body) {
+                depart.errand = errand;
+            }
+        }
+        payload = &payload[SECTION_HEADER_LEN + len..];
+    }
+
+    Ok((header, departs))
+}
+
+fn read_departs(mut body: &[u8], departs: &mut Vec<Depart>) -> Result<(), DecodeError> {
+    let mut agent = 0u32;
+    while !body.is_empty() {
+        let delta = read_varint(&mut body)?;
+        let [low, high, speed] = *body.first_chunk::<3>().ok_or(DecodeError::Truncated)?;
+        body = &body[3..];
+
+        agent = agent.checked_add(delta).ok_or(DecodeError::Malformed)?;
+        departs.push(Depart {
+            agent,
+            dest: u16::from_le_bytes([low, high]),
+            speed,
+            errand: 0,
+        });
+    }
+    Ok(())
+}
+
+fn write_varint(bytes: &mut Vec<u8>, mut value: u32) {
+    while value >= 0x80 {
+        bytes.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    bytes.push(value as u8);
+}
+
+fn read_varint(bytes: &mut &[u8]) -> Result<u32, DecodeError> {
+    let mut value = 0u32;
+    for shift in (0..35).step_by(7) {
+        let (&byte, rest) = bytes.split_first().ok_or(DecodeError::Truncated)?;
+        *bytes = rest;
+        value |= u32::from(byte & 0x7F)
+            .checked_shl(shift)
+            .ok_or(DecodeError::Malformed)?;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+    }
+    Err(DecodeError::Malformed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn departures_round_trip() {
+        let departs = [
+            Depart {
+                agent: 0,
+                dest: 7,
+                speed: 96,
+                errand: 0,
+            },
+            Depart {
+                agent: 1,
+                dest: 4_095,
+                speed: 159,
+                errand: 0,
+            },
+            Depart {
+                agent: 300,
+                dest: 0,
+                speed: 100,
+                errand: 0,
+            },
+            Depart {
+                agent: 999_999,
+                dest: 65_534,
+                speed: 255,
+                errand: 0,
+            },
+            Depart {
+                agent: u32::MAX,
+                dest: 1,
+                speed: 1,
+                errand: 0,
+            },
+        ];
+
+        let frame = tick_frame(3, 77, &departs);
+        let (header, decoded) = decode_tick(&frame).unwrap();
+
+        assert_eq!((header.kind, header.epoch, header.tick), (FrameKind::Tick, 3, 77));
+        assert_eq!(decoded, departs);
+    }
+
+    /// The same bytes are asserted by the browser decoder's tests in `resources/js/net`.
+    #[test]
+    fn the_departure_layout_is_stable() {
+        let departs = [
+            Depart {
+                agent: 5,
+                dest: 0x0102,
+                speed: 96,
+                errand: 0,
+            },
+            Depart {
+                agent: 305,
+                dest: 0x0A0B,
+                speed: 159,
+                errand: 0,
+            },
+        ];
+
+        assert_eq!(
+            tick_frame(2, 9, &departs),
+            [
+                2, 0, 2, 0, 9, 0, 0, 0, 13, 0, 0, 0, // frame header
+                1, 9, 0, 0, // departures section, nine bytes
+                5, 0x02, 0x01, 96, // agent 5
+                0xAC, 0x02, 0x0B, 0x0A, 159, // agent 5 + 300
+            ]
+        );
+    }
+
+    /// The same bytes are asserted by the browser decoder's tests in `resources/js/net`.
+    #[test]
+    fn errands_ride_in_a_section_of_their_own() {
+        let departs = [
+            Depart {
+                agent: 5,
+                dest: 0x0102,
+                speed: 96,
+                errand: 0,
+            },
+            Depart {
+                agent: 305,
+                dest: 0x0A0B,
+                speed: 159,
+                errand: 4,
+            },
+        ];
+
+        let frame = tick_frame(2, 9, &departs);
+        assert_eq!(
+            frame,
+            [
+                2, 0, 2, 0, 9, 0, 0, 0, 19, 0, 0, 0, // frame header
+                1, 9, 0, 0, // departures section, nine bytes
+                5, 0x02, 0x01, 96, // agent 5
+                0xAC, 0x02, 0x0B, 0x0A, 159, // agent 5 + 300
+                2, 2, 0, 0, // errands section, a byte for each departure
+                0, 4, // nobody's business, and a night spot
+            ]
+        );
+        assert_eq!(decode_tick(&frame).unwrap().1, departs);
+    }
+
+    #[test]
+    fn a_typical_departure_costs_about_five_bytes() {
+        let departs: Vec<_> = (0..1_000)
+            .map(|index| Depart {
+                agent: index * 700,
+                dest: 12,
+                speed: 100,
+                errand: 0,
+            })
+            .collect();
+
+        let frame = tick_frame(0, 1, &departs);
+
+        assert_eq!(frame.len(), HEADER_LEN + SECTION_HEADER_LEN + 4 + 999 * 5);
+    }
+
+    #[test]
+    fn unknown_sections_are_skipped_and_cut_off_frames_rejected() {
+        let mut bytes = tick_frame(
+            0,
+            1,
+            &[Depart {
+                agent: 5,
+                dest: 6,
+                speed: 7,
+                errand: 0,
+            }],
+        );
+        bytes.extend_from_slice(&[200, 2, 0, 0, 0xAA, 0xBB]);
+        let len = (bytes.len() - HEADER_LEN) as u32;
+        bytes[8..12].copy_from_slice(&len.to_le_bytes());
+
+        assert_eq!(decode_tick(&bytes).unwrap().1.len(), 1);
+        assert_eq!(decode_tick(&bytes[..bytes.len() - 1]), Err(DecodeError::Truncated));
+    }
 
     #[test]
     fn a_header_round_trips() {
