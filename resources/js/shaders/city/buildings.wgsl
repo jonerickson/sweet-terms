@@ -2,9 +2,9 @@
 // trim and striped awnings, houses under pitched roofs, tin sheds, the stadium's stands, street
 // furniture, and whatever drives or sails.
 
-import { boxVertex, formOf } from "./box.wgsl";
+import { CABIN, HULL, ROOF, SAIL, boxVertex, formOf } from "./box.wgsl";
 import { skyUv } from "./atmosphere.wgsl";
-import { Material, Scene, ambient, finish, hash1, lin, shine, sunlight } from "./scene.wgsl";
+import { LAMPLIGHT, Material, Scene, ambient, finish, hash1, lin, shine, sunlight } from "./scene.wgsl";
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 // Three vectors per building: placement, size, and seed / kind / palette entry.
@@ -30,18 +30,18 @@ struct Varyings {
     @location(6) @interpolate(flat) side: vec2f,
 }
 
+// Kinds of box, of which `ROOF`, `CABIN`, `HULL` and `SAIL` are in `box.wgsl` with their shapes.
+// Those that move are also named in `engine/boxes.ts`; change the two together.
 // Tree trunks, rooftop clutter and street furniture: plain painted boxes.
 const PROP: u32 = 3u;
 const HOUSE: u32 = 4u;
-const ROOF: u32 = 5u;
 const SHED: u32 = 6u;
 const STAND: u32 = 7u;
-// A vehicle below its windows, wheels and lamps and all, and its glass above them.
+// A vehicle below its windows, wheels and lamps and all; its glass above them is a `CABIN`.
 const BODY: u32 = 8u;
-const CABIN: u32 = 9u;
-const HULL: u32 = 10u;
-const SAIL: u32 = 11u;
 
+// Palette entries a prop can be painted with. `engine/boxes.ts` names the ones that scenery
+// uses; change the two together.
 const TIN: u32 = 14u;
 const LAMP: u32 = 20u;
 const HELIPAD: u32 = 21u;
@@ -56,7 +56,6 @@ const SIGNAL: u32 = 26u;
 
 const ICING = vec3f(1.0, 0.98, 0.95);
 const GLASS = vec3f(0.231, 0.29, 0.478);
-const APRICOT = vec3f(1.0, 0.788, 0.541);
 const FLOODLIGHT = vec3f(0.92, 0.96, 1.0);
 
 const SHOPFRONT_M: f32 = 4.4;
@@ -244,7 +243,7 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
     var cell = vec2f(0.0);
     var roomSize = vec3f(3.0, FLOOR_M, ROOM_DEPTH_M);
     var lit = 0.0;
-    var glow = lin(APRICOT);
+    var glow = lin(LAMPLIGHT);
 
     if kind == BODY {
         let boxy = in.parcel > 0.5;
@@ -287,7 +286,7 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
             let pillar = step(abs(fract(in.wall.x / pitch + 0.5) - 0.5) * pitch, 0.07) * f32(abs(in.side.y) > 0.5);
             let glazed = step(0.06, above) * step(above, height - 0.13) * step(0.1, inset) * (1.0 - pillar);
             // Lit from inside after dark, faintly: a bus more than a car.
-            let within = lin(APRICOT) * select(0.25, 1.6, boxy) * scene.night;
+            let within = lin(LAMPLIGHT) * select(0.25, 1.6, boxy) * scene.night;
             albedo = mix(albedo, lin(vec3f(0.07, 0.1, 0.13)), glazed);
             emissive = within * glazed;
             roughness = mix(roughness, 0.08, glazed);
@@ -420,7 +419,7 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
             albedo = palette(9u) * mix(0.8, 1.0, smoothstep(0.0, 5.0, above));
             let arch = step(abs(fract(in.wall.x / 4.0 + 0.5) - 0.5), 0.28) * step(above, 3.4) * step(0.3, above);
             albedo = mix(albedo, lin(GLASS) * 0.35, arch * detail);
-            emissive = lin(APRICOT) * 3.0 * arch * detail * scene.night;
+            emissive = lin(LAMPLIGHT) * 3.0 * arch * detail * scene.night;
         }
     } else if normal.y > 0.5 {
         // A flat roof: gravel inside a pale parapet.
@@ -465,7 +464,7 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
                 albedo = mix(albedo * 0.3 + lin(GLASS) * 0.25, lin(vec3f(0.2, 0.21, 0.23)), min(frame, 1.0) * detail);
                 roughness = 0.25;
                 reflectance = 0.06;
-                glow = mix(lin(APRICOT), lin(FLOODLIGHT), 0.6);
+                glow = mix(lin(LAMPLIGHT), lin(FLOODLIGHT), 0.6);
             } else if style == BRICKWORK {
                 let course = floor(above / 0.3);
                 let brick = fract(vec2f(in.wall.x / 0.9 + 0.5 * (course % 2.0), above / 0.3));
@@ -477,7 +476,7 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
                     * step(open.w, within.y) * step(within.y, open.w + 0.07) * step(facade.margin, inset);
                 albedo = mix(albedo, lin(ICING) * 0.9, lintel * detail);
             } else if style == FINS {
-                glow = mix(lin(APRICOT), lin(FLOODLIGHT), 0.4);
+                glow = mix(lin(LAMPLIGHT), lin(FLOODLIGHT), 0.4);
             }
 
             // Each window has its own moment to switch on, so dusk arrives as a wave.

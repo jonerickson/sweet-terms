@@ -2,6 +2,7 @@
 
 @group(0) @binding(0) var<storage, read_write> agents: array<vec4u>;
 // For each intersection, eight counters: one for each trade a citizen can arrive there to buy.
+// `ERRANDS` in `engine/citizens.ts`.
 @group(0) @binding(1) var<storage, read_write> arrived: array<atomic<u32>>;
 // For each direction of each street.
 @group(0) @binding(2) var<storage, read_write> afoot: array<atomic<u32>>;

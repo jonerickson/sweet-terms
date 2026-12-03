@@ -3,18 +3,23 @@ import { expect, test } from 'vite-plus/test';
 import { type CityPack, NO_EDGE, UNITS_PER_M } from '../net/worldFiles';
 import { FLOATS_PER_GLOW } from './boxes';
 import { ROAD_HALF_WIDTHS_M, cityGeometry } from './cityGeometry';
-import { busyness, createTraffic } from './traffic';
+import { busyness, createTraffic, trafficNetwork } from './traffic';
 
 const BLOCK_M = 90;
 
-/** A square grid of streets with an arterial down the middle, and nothing else. */
-function grid(side: number): CityPack {
-    const node = (column: number, row: number) => row * side + column;
-    const nodes = new Uint32Array(side * side * 2);
+/** Intersections a block apart, joined by the streets `lay` asks for: each is two intersections and a class of road. */
+function streets(columns: number, rows: number, lay: (join: (a: number, b: number, road: number) => void) => void) {
+    const nodes = new Uint32Array(columns * rows * 2);
     const edges: number[] = [];
     const roads: number[] = [];
-    const outEdges = new Uint16Array(side * side * 4).fill(NO_EDGE);
-    const join = (a: number, b: number, road: number) => {
+    const outEdges = new Uint16Array(columns * rows * 4).fill(NO_EDGE);
+    for (let node = 0; node < columns * rows; node++) {
+        nodes.set(
+            [(node % columns) * BLOCK_M * UNITS_PER_M, Math.floor(node / columns) * BLOCK_M * UNITS_PER_M],
+            node * 2,
+        );
+    }
+    lay((a, b, road) => {
         for (const [from, to] of [
             [a, b],
             [b, a],
@@ -23,27 +28,34 @@ function grid(side: number): CityPack {
             edges.push(from, to, BLOCK_M * UNITS_PER_M);
         }
         roads.push(road);
-    };
-    for (let row = 0; row < side; row++) {
-        for (let column = 0; column < side; column++) {
-            nodes.set([column * BLOCK_M * UNITS_PER_M, row * BLOCK_M * UNITS_PER_M], node(column, row) * 2);
-            if (column + 1 < side) {
-                join(node(column, row), node(column + 1, row), row === 3 ? 2 : 0);
-            }
-            if (row + 1 < side) {
-                join(node(column, row), node(column, row + 1), 0);
-            }
-        }
-    }
-    return {
-        columns: side,
-        rows: side,
+    });
+    const city: CityPack = {
+        columns,
+        rows,
         nodes,
         edges: new Uint16Array(edges),
         outEdges,
         roads: new Uint8Array(roads),
         river: new Int32Array(0),
     };
+    return city;
+}
+
+/** A square grid of streets with an arterial down the middle, and nothing else. */
+function grid(side: number): CityPack {
+    const node = (column: number, row: number) => row * side + column;
+    return streets(side, side, (join) => {
+        for (let row = 0; row < side; row++) {
+            for (let column = 0; column < side; column++) {
+                if (column + 1 < side) {
+                    join(node(column, row), node(column + 1, row), row === 3 ? 2 : 0);
+                }
+                if (row + 1 < side) {
+                    join(node(column, row), node(column, row + 1), 0);
+                }
+            }
+        }
+    });
 }
 
 function driven(seconds: number) {
@@ -162,6 +174,65 @@ test('traffic queues at a red light and moves off again', () => {
     }
     expect(waited).toBeGreaterThan(10);
     expect(moved).toBeGreaterThan(waited / 2);
+});
+
+test('a grid is open everywhere, with signals along its arterial and streets that stop short of it', () => {
+    const city = grid(7);
+    const network = trafficNetwork(city, cityGeometry(city));
+
+    expect([...network.shut]).not.toContain(1);
+    expect(network.gateways.flat()).toEqual([]);
+    // Every intersection of the arterial has signals, and every other one inside the rim gives way.
+    const row = (node: number) => Math.floor(node / 7);
+    network.signalled.forEach((lit, node) => expect(lit).toBe(row(node) === 3 ? 1 : 0));
+    expect(network.givesWay[2 * 7 + 2]).toBe(1);
+    expect(network.givesWay[0]).toBe(0);
+
+    // South along a side street to the arterial: clear of the side street it left, and short of the arterial's kerb.
+    const south = city.outEdges
+        .subarray((2 * 7 + 3) * 4, (2 * 7 + 3) * 4 + 4)
+        .find((edge) => city.edges[edge * 3 + 1] === 3 * 7 + 3);
+    expect(south).toBeDefined();
+    expect(network.span[south!]).toBeCloseTo(BLOCK_M);
+    expect(network.enters[south!]).toBeCloseTo(ROAD_HALF_WIDTHS_M[0] + 0.5);
+    expect(network.leaves[south!]).toBeCloseTo(BLOCK_M - ROAD_HALF_WIDTHS_M[2] - 0.5);
+});
+
+test('traffic comes and goes where a street runs off the board, and keeps out of a dead end', () => {
+    // A collector straight across the board, with a side street off it that leads nowhere.
+    const node = (column: number, row: number) => row * 5 + column;
+    const city = streets(5, 5, (join) => {
+        for (let column = 0; column < 4; column++) {
+            join(node(column, 1), node(column + 1, 1), 1);
+        }
+        join(node(2, 1), node(2, 2), 0);
+    });
+    const network = trafficNetwork(city, cityGeometry(city));
+    const edge = (from: number, to: number) => {
+        for (let each = 0; each < network.edgeCount; each++) {
+            if (city.edges[each * 3] === from && city.edges[each * 3 + 1] === to) {
+                return each;
+            }
+        }
+        throw new Error('no such street');
+    };
+
+    expect(network.offTheBoard[node(0, 1)]).toBe(1);
+    expect(network.offTheBoard[node(4, 1)]).toBe(1);
+    expect(network.offTheBoard[node(2, 2)]).toBe(0);
+    expect(network.gateways[1]).toEqual([edge(node(0, 1), node(1, 1)), edge(node(4, 1), node(3, 1))]);
+    expect(network.shut[edge(node(2, 1), node(2, 2))]).toBe(1);
+    expect(network.shut[edge(node(1, 1), node(2, 1))]).toBe(0);
+    expect(network.signalled[node(2, 1)]).toBe(1);
+
+    const traffic = createTraffic(city, cityGeometry(city));
+    for (let step = 0; step < 3000; step++) {
+        traffic.drive(0.1, 1, 0);
+    }
+    expect(traffic.cars).toBeGreaterThan(0);
+    for (let car = 0; car < traffic.cars; car++) {
+        expect(traffic.inspect(car).rank).toBe(1);
+    }
 });
 
 test('the roads are busiest by day and never empty', () => {

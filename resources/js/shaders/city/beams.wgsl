@@ -2,6 +2,7 @@
 // customer through the door lifts it, and it sinks again between them. A bar chart the city draws
 // of itself.
 
+import { CORNERS } from "../quad.wgsl";
 import { Scene, finish, trade_colour } from "./scene.wgsl";
 
 struct Params {
@@ -24,11 +25,6 @@ struct Varyings {
     @location(2) @interpolate(flat) tint: vec4f,
 }
 
-const CORNERS = array<vec2f, 6>(
-    vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(-1.0, 1.0),
-    vec2f(-1.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
-);
-
 const HALF_WIDTH_M: f32 = 2.6;
 const MIN_HALF_WIDTH_PX: f32 = 2.2;
 const STUB_M: f32 = 9.0;
@@ -39,7 +35,7 @@ const BRISK: f32 = 7.0;
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
     let door = doors[instance];
-    let corner = CORNERS[vertex];
+    let corner = vec2f(CORNERS[vertex].x, CORNERS[vertex].y * 0.5 + 0.5);
     let slot = u32(door.w);
     let level = 1.0 - exp(-warmth[slot] / BRISK);
 

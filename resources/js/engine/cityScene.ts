@@ -11,7 +11,7 @@ import {
     target,
 } from 'vgpu';
 
-import { type CityPack, FLOATS_PER_BOX, type Skyline } from '../net/worldFiles';
+import { FLOATS_PER_BOX, type Skyline } from '../net/worldFiles';
 import buildingShader from '../shaders/city/buildings.wgsl';
 import beamShader from '../shaders/city/beams.wgsl';
 import flatsShader from '../shaders/city/flats.wgsl';
@@ -32,13 +32,11 @@ import upsampleShader from '../shaders/post/upsample.wgsl';
 import { FLOATS_PER_GLOW, type Moving } from './boxes';
 import { type CameraView, FOV_Y, focalLength, lookAt, multiply, orthographic } from './camera';
 import type { Citizens } from './citizens';
-import { cityGeometry } from './cityGeometry';
+import type { CityGeometry } from './cityGeometry';
 import { SANTA_BOXES } from './santa';
-import { skyAt } from './timeOfDay';
+import { type Sky, skyAt } from './timeOfDay';
 
-export type CityScene = Awaited<ReturnType<typeof createCityScene>>;
-
-export interface SceneFrame {
+interface SceneFrame {
     view: CameraView;
     citizens?: Citizens;
     /** How far the citizens are between their previous tick and their current one. */
@@ -78,6 +76,8 @@ const BLOOM_LEVELS = 5;
 const BLOOM_THRESHOLD = 3.4;
 const BOX_VERTICES = 30;
 const SKY_MAP_SIZE: [number, number] = [256, 64];
+/** The light is worked out afresh once the day has moved on this far: a second of it. */
+const LIGHT_HOLDS_FOR = 1 / 86_400;
 
 /**
  * The city as "The Display Case": a lit, shadowed miniature on a cake board, drawn in HDR and finished
@@ -86,7 +86,7 @@ const SKY_MAP_SIZE: [number, number] = [256, 64];
 export async function createCityScene(
     gpu: Gpu,
     output: Surface,
-    city: CityPack,
+    geometry: CityGeometry,
     skylineData: Skyline,
     startingQuality: Quality,
     /** Times each pass on the GPU, where the browser allows it. */
@@ -94,8 +94,6 @@ export async function createCityScene(
     /** Things that move, such as traffic and boats, each rebuilt by its owner before every frame. */
     movers: Moving[] = [],
 ) {
-    const geometry = cityGeometry(city);
-
     const buildings = storage(gpu, skylineData.boxes.byteLength, 'read');
     const flats = storage(gpu, skylineData.flats.byteLength, 'read');
     const flatCount = skylineData.flats.length / FLOATS_PER_BOX;
@@ -231,8 +229,6 @@ export async function createCityScene(
             mover,
             boxes,
             glows,
-            /** Whether boxes that never move have been sent to the GPU. */
-            settled: false,
             shadows: draw(gpu, {
                 shader: shadowShader,
                 vertices: BOX_VERTICES,
@@ -299,6 +295,10 @@ export async function createCityScene(
         composite.compile(output),
     ]);
 
+    // Working out the light walks the atmosphere a few hundred times, and painting the sky map
+    // walks it for every texel: both are done when the day has moved on, not every frame.
+    let held: { day: number; light: Sky } | undefined;
+
     return {
         /** Flats and boxes drawn at the current quality: trees, clutter and whatever moves are left out of the lowest. */
         get boxes() {
@@ -320,7 +320,12 @@ export async function createCityScene(
         },
 
         render(frame: Frame, { view, citizens, alpha, day, seconds, santa }: SceneFrame) {
-            const light = skyAt(day);
+            const moved = held === undefined || !(Math.abs(day - held.day) <= LIGHT_HOLDS_FOR);
+            if (held === undefined || moved) {
+                held = { day, light: skyAt(day) };
+                skyBake.set({ params: held.light.atmosphere });
+            }
+            const light = held.light;
             const shadow = shadowFor(view, light.sunDir, tier.shadowMapSize);
             const scene = {
                 viewProj: view.viewProj,
@@ -350,10 +355,10 @@ export async function createCityScene(
             crownShadows.set({ params: { shadowProj: shadow.matrix, sunDir: light.sunDir, time: seconds } });
             for (const each of afoot) {
                 const { mover } = each;
-                if (!each.settled) {
+                if (mover.dirty !== false) {
                     each.boxes.write(mover.boxes.subarray(0, mover.count * FLOATS_PER_BOX));
                     each.glows.write(mover.glows.subarray(0, mover.glowCount * FLOATS_PER_GLOW));
-                    each.settled = mover.still ?? false;
+                    mover.dirty &&= false;
                 }
                 each.shadows.set({ params: { shadowProj: shadow.matrix } });
                 each.bodies.set({ scene });
@@ -368,7 +373,6 @@ export async function createCityScene(
                 params: { focus: view.distance, strength: 1.1, reach: Math.max(3, hdr.size[1] / 110) },
             });
             composite.set({ params: { exposure: light.exposure, bloom: 0.5, time: seconds } });
-            skyBake.set({ params: light.atmosphere });
 
             if (citizens) {
                 const focal = focalLength(hdr.size[1]);
@@ -385,7 +389,9 @@ export async function createCityScene(
                 citizens.cull(frame, view.viewProj, alpha);
             }
 
-            frame.pass({ target: skyMap, ...timed('sky') }, skyBake);
+            if (moved) {
+                frame.pass({ target: skyMap, ...timed('sky') }, skyBake);
+            }
             frame.pass({ target: shadowMap, clearDepth: 1, ...timed('shadows') }, (pass) => {
                 pass.draw(casters, boxes);
                 if (tier.props) {

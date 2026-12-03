@@ -1,3 +1,5 @@
+import { CORNERS } from "../quad.wgsl";
+
 struct Params {
     viewProj: mat4x4f,
     viewport: vec2f,
@@ -13,11 +15,6 @@ struct Varyings {
     @location(0) uv: vec2f,
     @location(1) tint: vec3f,
 }
-
-const CORNERS = array<vec2f, 6>(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-);
 
 const PALETTE = array<vec3f, 6>(
     vec3f(1.0, 0.965, 0.914),

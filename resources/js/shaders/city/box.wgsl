@@ -1,5 +1,7 @@
 // One vertex of a building: a box with no floor, placed and sized by its instance.
 
+import { CORNERS } from "../quad.wgsl";
+
 export struct BoxVertex {
     world: vec3f,
     normal: vec3f,
@@ -22,26 +24,28 @@ export struct Form {
     lean: f32,
 }
 
-const ROOF_KIND: f32 = 5.0;
-const CABIN_KIND: f32 = 9.0;
-const HULL_KIND: f32 = 10.0;
-const SAIL_KIND: f32 = 11.0;
+// The kinds of box that are not plain boxes. `engine/boxes.ts` names the same ones for whatever
+// moves; change the two together.
+export const ROOF: u32 = 5u;
+export const CABIN: u32 = 9u;
+export const HULL: u32 = 10u;
+export const SAIL: u32 = 11u;
 
 // Roofs narrow to a ridge with clipped ends. A vehicle's glass rakes in by the same slope
 // whatever its length, and less on a bus or a van, which is `variant` 1. A hull is square at the
 // stern and comes to a point when `variant` is 1, which is the bow built on ahead of it.
 export fn formOf(kind: f32, size: vec4f, variant: f32) -> Form {
-    if kind == ROOF_KIND {
+    if kind == f32(ROOF) {
         return Form(vec2f(0.1, 1.0), 0.0, 0.0);
     }
-    if kind == CABIN_KIND {
+    if kind == f32(CABIN) {
         let rake = select(0.62, 0.16, variant > 0.5) * size.z;
         return Form(min(vec2f(rake, 0.3 * rake) / size.xy, vec2f(0.7, 0.4)), 0.0, 0.0);
     }
-    if kind == HULL_KIND {
+    if kind == f32(HULL) {
         return Form(vec2f(select(-0.03, -0.12, variant > 0.5), -0.22), select(0.0, 0.93, variant > 0.5), 0.0);
     }
-    if kind == SAIL_KIND {
+    if kind == f32(SAIL) {
         return Form(vec2f(1.0, 0.0), 0.0, 1.0);
     }
     return Form(vec2f(0.0), 0.0, 0.0);
@@ -53,13 +57,9 @@ export fn boxVertex(vertex: u32, place: vec4f, size: vec4f, form: Form) -> BoxVe
     var faces = array<vec3f, 5>(
         vec3f(1.0, 0.0, 0.0), vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(0.0, 0.0, -1.0), vec3f(0.0, 1.0, 0.0),
     );
-    var quad = array<vec2f, 6>(
-        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-        vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-    );
 
     let face = vertex / 6u;
-    let corner = quad[vertex % 6u];
+    let corner = CORNERS[vertex % 6u];
     let outward = faces[face];
     let u = place.zw;
     let v = vec2f(-u.y, u.x);

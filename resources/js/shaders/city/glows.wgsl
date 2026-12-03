@@ -2,7 +2,8 @@
 // after dark, and the wash a boat leaves on the river. Each is a patch laid flat and added to the
 // picture, so nothing here hides anything.
 
-import { Scene, hash1, lin } from "./scene.wgsl";
+import { CORNERS } from "../quad.wgsl";
+import { Scene, hash1, lin, through_haze } from "./scene.wgsl";
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 // Two vectors per patch: middle x, z and heading; then half the length and half the width of
@@ -17,11 +18,7 @@ struct Varyings {
     @location(2) @interpolate(flat) thrown: vec4f,
 }
 
-const CORNERS = array<vec2f, 6>(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-);
-
+// The kind of patch that is a boat's wash, the other being lamplight: `WASH` and `BEAM` in `engine/boxes.ts`.
 const WASH: f32 = 1.0;
 const BEAM_M: f32 = 20.0;
 const WASH_LENGTHS: f32 = 5.0;
@@ -63,8 +60,7 @@ fn beam(at: vec2f) -> f32 {
 @fragment
 fn fs_main(in: Varyings) -> @location(0) vec4f {
     let half = in.thrown.xy;
-    let far = distance(scene.eye, in.world);
-    let haze = exp(-max(far - scene.fogStart, 0.0) * scene.fogDensity);
+    let haze = through_haze(scene, distance(scene.eye, in.world));
     var light = vec3f(0.0);
 
     if in.thrown.z == WASH {

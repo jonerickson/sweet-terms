@@ -2,6 +2,7 @@
 // tail lying along its street, in the colour of the trade it has set off to buy from, or plain
 // when it is only going home or to work.
 
+import { CORNERS } from "../quad.wgsl";
 import { Scene, finish, lin, trade_colour } from "./scene.wgsl";
 
 struct Params {
@@ -23,11 +24,6 @@ struct Varyings {
     // The tail's length in bead radii, and how strongly the bead glows of itself.
     @location(3) @interpolate(flat) look: vec2f,
 }
-
-const CORNERS = array<vec2f, 6>(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-);
 
 const RADIUS_M: f32 = 1.0;
 const HOVER_M: f32 = 1.4;

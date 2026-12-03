@@ -1,8 +1,9 @@
 // What lies flat on the ground between the streets: the river, lawns, the works' hardstanding,
 // the stadium's plaza and its pitch.
 
+import { CORNERS } from "../quad.wgsl";
 import { skyUv } from "./atmosphere.wgsl";
-import { Scene, ambient, finish, hash1, lin, shade, sunlight } from "./scene.wgsl";
+import { LAMPLIGHT, Scene, ambient, finish, hash1, lin, shade, sunlight } from "./scene.wgsl";
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 // Three vectors per flat: two corners, the other two, and seed / kind / detail / parcel mark.
@@ -26,11 +27,6 @@ struct Varyings {
     @location(4) @interpolate(flat) axis: vec2f,
 }
 
-const CORNERS = array<vec2f, 6>(
-    vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
-    vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
-);
-
 const WATER: u32 = 1u;
 const PITCH: u32 = 2u;
 const YARD: u32 = 3u;
@@ -40,7 +36,6 @@ const ARENA: u32 = 5u;
 const SPONGE = vec3f(0.6, 0.78, 0.52);
 const STONE = vec3f(0.86, 0.8, 0.74);
 const CHALK = vec3f(0.97, 0.96, 0.92);
-const LAMP = vec3f(1.0, 0.788, 0.541);
 const QUAY_M: f32 = 2.2;
 // The road along the bank covers the first few metres of a block of river.
 const BANK_ROAD_M: f32 = 5.0;
@@ -53,7 +48,7 @@ const DEEP = vec3f(0.17, 0.3, 0.31);
 fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
     let north = flats[instance * 3u];
     let south = flats[instance * 3u + 1u];
-    let corner = CORNERS[vertex];
+    let corner = CORNERS[vertex] * 0.5 + 0.5;
     let ground = mix(mix(north.xy, north.zw, corner.x), mix(south.xy, south.zw, corner.x), corner.y);
 
     var out: Varyings;
@@ -242,7 +237,7 @@ fn paint(in: Varyings) -> vec4f {
             // The wall shades itself under the coping, and the water lights its foot a little.
             let tucked = mix(0.35, 1.0, smoothstep(0.0, 0.45, down_wall)) * mix(1.0, 0.7, damp);
             let lit = shade(scene, wall, facing, sun * smoothstep(0.1, 0.5, down_wall), tucked);
-            let lamps = lin(LAMP) * wall * 0.35 * exp(-down_wall / 1.6) * scene.night;
+            let lamps = lin(LAMPLIGHT) * wall * 0.35 * exp(-down_wall / 1.6) * scene.night;
             return finish(scene, lit + lamps, seen);
         }
 
@@ -287,8 +282,8 @@ fn paint(in: Varyings) -> vec4f {
             // Lit windows, drawn out into wavering streaks by the ripples.
             let pane = vec2f(floor(frontage / 3.2), floor(rise / 3.3));
             let alight = step(hash1(pane + plot * 13.0), scene.night * 0.3) * step(1.0, rise);
-            frontages += lin(LAMP) * 3.2 * alight * clamp(1.6 - soft * 0.5, 0.0, 1.0);
-            frontages += lin(LAMP) * 0.25 * scene.night;
+            frontages += lin(LAMPLIGHT) * 3.2 * alight * clamp(1.6 - soft * 0.5, 0.0, 1.0);
+            frontages += lin(LAMPLIGHT) * 0.25 * scene.night;
             mirror = mix(mirror, frontages, blocked);
         }
         color = mix(color, mirror, fresnel);
@@ -302,7 +297,7 @@ fn paint(in: Varyings) -> vec4f {
 
         // Embankment lamps lie on the water below them, and waver.
         let waver = 0.7 + 0.3 * sin(seen.x * 0.35 + seen.z * 0.27 + scene.time * 0.6) * clamp(1.0 - soft * 0.3, 0.0, 1.0);
-        color += lin(LAMP) * 0.4 * exp(-bank.x / 4.0) * waver * scene.night;
+        color += lin(LAMPLIGHT) * 0.4 * exp(-bank.x / 4.0) * waver * scene.night;
 
         // Where water meets wall: a thread of foam, and the wall's own shade.
         let lapping = line(bank.x - 0.12 - 0.1 * sin(scene.time * 0.9 + (seen.x + seen.z) * 0.5), 0.1, soft);
@@ -342,7 +337,7 @@ fn paint(in: Varyings) -> vec4f {
         } else {
             let straw = step(0.72, hash1(floor(p * 2.3)));
             albedo = mix(albedo, lin(vec3f(0.83, 0.74, 0.47)), straw * 0.5 * detail);
-            extra = albedo * lin(LAMP) * 1.4 * scene.night;
+            extra = albedo * lin(LAMPLIGHT) * 1.4 * scene.night;
         }
     } else if kind == YARD {
         let grime = hash1(floor(p * 0.35)) * 0.5 + hash1(floor(p * 2.0)) * 0.5;
@@ -354,7 +349,7 @@ fn paint(in: Varyings) -> vec4f {
         let tile = abs(fract(p / 3.0) - 0.5);
         let joint = smoothstep(0.47, 0.5, max(tile.x, tile.y));
         albedo = lin(STONE) * (0.96 + 0.06 * hash1(floor(p / 3.0))) * (1.0 - 0.12 * joint * detail);
-        extra = albedo * lin(LAMP) * 0.9 * scene.night;
+        extra = albedo * lin(LAMPLIGHT) * 0.9 * scene.night;
     } else {
         let mottle = 0.9 + 0.1 * hash1(floor(p * 0.7));
         let tone = mix(vec3f(0.58, 0.76, 0.5), vec3f(0.68, 0.8, 0.52), seed);

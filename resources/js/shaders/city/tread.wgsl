@@ -2,6 +2,7 @@
 // the more it glows, in a cold light. Seen from far off, where one citizen is less than a pixel, this is the city's
 // footfall; close to, it fades and the citizens themselves take over.
 
+import { CORNERS } from "../quad.wgsl";
 import { Scene, finish, lin } from "./scene.wgsl";
 
 struct Params {
@@ -28,11 +29,6 @@ struct Varyings {
     @location(2) @interpolate(flat) heat: f32,
 }
 
-const CORNERS = array<vec2f, 6>(
-    vec2f(0.0, -1.0), vec2f(1.0, -1.0), vec2f(0.0, 1.0),
-    vec2f(0.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-);
-
 const HALF_WIDTH_M: f32 = 2.4;
 // `UNITS_PER_M` in the world files.
 const UNITS_PER_M: f32 = 256.0;
@@ -42,7 +38,7 @@ const BUSY: f32 = 9.0;
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
     let street = edges[instance];
-    let corner = CORNERS[vertex];
+    let corner = vec2f(CORNERS[vertex].x * 0.5 + 0.5, CORNERS[vertex].y);
     let begins = nodes[street.x & 0xffffu];
     let ends = nodes[street.x >> 16u];
     let heading = normalize(ends - begins);

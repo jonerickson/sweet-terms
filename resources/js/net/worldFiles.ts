@@ -31,14 +31,11 @@ export interface Replay {
     final: { state: Uint8Array; edge: Uint16Array; offset: Uint16Array; dest: Uint16Array; speed: Uint8Array };
 }
 
-/** One day and night in the city, in ticks; `TICKS_PER_DAY` in `crates/city-sim/src/world.rs`. */
-export const TICKS_PER_DAY = 864_000;
-
 export interface Keyframe {
     epoch: number;
     tick: number;
     population: number;
-    /** Ticks past midnight at `tick`, out of `TICKS_PER_DAY`. */
+    /** Ticks past midnight at `tick`, out of `TICKS_PER_DAY` in `crates/city-sim/src/world.rs`. */
     timeOfDay: number;
     /** Four `u32` per citizen, in the layout `engine/citizens.ts` documents. */
     agents: Uint32Array<ArrayBuffer>;

@@ -1,24 +1,28 @@
 import { FLOATS_PER_BOX } from '../net/worldFiles';
 
-/** Kinds of box that `shaders/city/buildings.wgsl` draws for things that move. */
+/** Kinds of box for things that move: the same numbers as in `shaders/city/buildings.wgsl` and `box.wgsl`; change them together. */
 export const PROP = 3;
 export const BODY = 8;
 export const CABIN = 9;
 export const HULL = 10;
 export const SAIL = 11;
 
-/** Palette entries for props, as `buildings.wgsl` paints them. */
+/** Palette entries for props, as `buildings.wgsl` paints them; change the two together. */
 export const CREAM = 0;
+export const GOLD = 3;
 export const BROWN = 8;
+export const RUST = 15;
 export const STEEL = 16;
 export const LAMP = 20;
+export const SANTA_RED = 22;
+export const RED_NOSE = 23;
 export const PORT = 24;
 export const STARBOARD = 25;
 /** A traffic signal at green; amber and red are the two entries after it. */
 export const SIGNAL_GREEN = 26;
 
 export const FLOATS_PER_GLOW = 8;
-/** Kinds of patch that `shaders/city/glows.wgsl` lays on the ground. */
+/** Kinds of patch that `shaders/city/glows.wgsl` lays on the ground, which knows them by the same numbers. */
 export const BEAM = 0;
 export const WASH = 1;
 
@@ -27,8 +31,11 @@ export interface Moving {
     /** Boxes in the skyline's layout, of which the first `count` are to be drawn. */
     boxes: Float32Array<ArrayBuffer>;
     count: number;
-    /** Set on what never moves once it has been put down, which is sent to the GPU only once. */
-    still?: boolean;
+    /**
+     * Kept by an owner whose boxes seldom change: they are sent to the GPU only while this is set, and
+     * whoever sends them clears it. Left out, they are sent every frame.
+     */
+    dirty?: boolean;
     /** Patches in the layout `glows.wgsl` reads. */
     glows: Float32Array<ArrayBuffer>;
     glowCount: number;
@@ -71,7 +78,8 @@ export function boxWriter(out: Float32Array) {
             /** -1 turns the box end for end. */
             facing = 1,
         ) {
-            const [ax, az] = pose.ahead;
+            const ax = pose.ahead[0];
+            const az = pose.ahead[1];
             out[cursor++] = pose.x + ax * forward - az * right;
             out[cursor++] = pose.z + az * forward + ax * right;
             out[cursor++] = ax * facing;

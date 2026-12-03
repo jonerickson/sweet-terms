@@ -17,7 +17,27 @@ export struct Scene {
     fogColor: vec3f,
 }
 
-const SHADOW_TAPS: i32 = 12;
+// Lamps, lit windows and whatever else glows warm after dark.
+export const LAMPLIGHT = vec3f(1.0, 0.788, 0.541);
+
+// Where the shadow map is sampled round a point, in texels: a sunflower's spiral, each tap the
+// golden angle on from the last and `sqrt((tap + 0.5) / 12) * 2.4` out.
+// Each pixel turns the whole pattern by an angle of its own.
+const SHADOW_TAP_COUNT: i32 = 12;
+const SHADOW_TAPS = array<vec2f, SHADOW_TAP_COUNT>(
+    vec2f(0.489898, 0.0),
+    vec2f(-0.625678, 0.573173),
+    vec2f(0.09577, -1.091251),
+    vec2f(0.788627, 1.028624),
+    vec2f(-1.447227, -0.255994),
+    vec2f(1.37094, -0.87208),
+    vec2f(-0.458553, 1.705793),
+    vec2f(-0.87451, -1.683815),
+    vec2f(1.897336, 0.692904),
+    vec2f(-1.973862, 0.814782),
+    vec2f(0.951532, -2.033368),
+    vec2f(0.703158, 2.241778),
+);
 
 export fn lin(srgb: vec3f) -> vec3f {
     return pow(srgb, vec3f(2.2));
@@ -52,26 +72,27 @@ export fn sunlight(
     // The pixel being shaded: each one turns the sampling pattern differently, trading stair-steps for grain.
     pixel: vec2f,
 ) -> f32 {
+    // A face turned well away from the sun gets none of it whatever the map says, and nothing
+    // that lights a surface, however soft its terminator, looks further round than this.
+    if dot(normal, scene.sunDir) < -0.3 {
+        return 0.0;
+    }
+
     let clip = scene.shadowProj * vec4f(world + normal * scene.shadowTexel * 1.6, 1.0);
     let uv = vec2f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
     let texel = 1.0 / vec2f(textureDimensions(map));
 
     let spin = fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715)))) * 6.2831853;
+    let turn = vec2f(cos(spin), sin(spin));
+    let turned = mat2x2f(turn.x, turn.y, -turn.y, turn.x);
     var lit = 0.0;
-    for (var tap = 0; tap < SHADOW_TAPS; tap++) {
-        let ring = sqrt((f32(tap) + 0.5) / f32(SHADOW_TAPS)) * 2.4;
-        let angle = f32(tap) * 2.39996323 + spin;
-        lit += textureSampleCompareLevel(
-            map,
-            compare,
-            uv + vec2f(cos(angle), sin(angle)) * ring * texel,
-            clip.z - 0.00008,
-        );
+    for (var tap = 0; tap < SHADOW_TAP_COUNT; tap++) {
+        lit += textureSampleCompareLevel(map, compare, uv + turned * SHADOW_TAPS[tap] * texel, clip.z - 0.00008);
     }
 
     // Beyond the shadow map's reach everything is sunlit.
     let edge = max(abs(clip.x), abs(clip.y));
-    return mix(lit / f32(SHADOW_TAPS), 1.0, smoothstep(0.92, 1.0, edge));
+    return mix(lit / f32(SHADOW_TAP_COUNT), 1.0, smoothstep(0.92, 1.0, edge));
 }
 
 // The light of the sky above and of the sunlit ground below, on a surface facing `direction`.
@@ -125,9 +146,13 @@ export fn shine(scene: Scene, material: Material, normal: vec3f, world: vec3f, s
             + skyMirrored * ambient(scene, reflect(-toEye, normal))) * material.occlusion;
 }
 
+// How much of something's light comes through the haze from `far` metres off.
+export fn through_haze(scene: Scene, far: f32) -> f32 {
+    return exp(-max(far - scene.fogStart, 0.0) * scene.fogDensity);
+}
+
 // Haze, and the distance from the eye in alpha for the depth-of-field pass.
 export fn finish(scene: Scene, color: vec3f, world: vec3f) -> vec4f {
     let far = distance(scene.eye, world);
-    let fog = 1.0 - exp(-max(far - scene.fogStart, 0.0) * scene.fogDensity);
-    return vec4f(mix(color, scene.fogColor, fog), far);
+    return vec4f(mix(color, scene.fogColor, 1.0 - through_haze(scene, far)), far);
 }

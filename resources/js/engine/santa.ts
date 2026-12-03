@@ -1,14 +1,4 @@
-import { FLOATS_PER_BOX } from '../net/worldFiles';
-
-/** Palette entries `shaders/city/buildings.wgsl` paints a prop with. */
-const CREAM = 0;
-const GOLD = 3;
-const BROWN = 8;
-const RUST = 15;
-const LAMP = 20;
-const SANTA_RED = 22;
-const RED_NOSE = 23;
-const PROP = 3;
+import { BROWN, CREAM, GOLD, LAMP, PROP, type Pose, RED_NOSE, RUST, SANTA_RED, boxWriter } from './boxes';
 
 /** The city is a miniature, and a sleigh to scale would be a speck from where it is watched. */
 const SCALE = 2.6;
@@ -53,37 +43,30 @@ export function whereabouts(seconds: number): [number, number] {
  */
 export function fly(seconds: number, out: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
     const turn = bearing(seconds);
-    const at = whereabouts(seconds);
+    const [x, z] = whereabouts(seconds);
     const heading = [-Math.sin(turn) * CIRCUIT_M[0], Math.cos(turn) * CIRCUIT_M[1]];
     const length = Math.hypot(heading[0], heading[1]);
-    const ahead = [heading[0] / length, heading[1] / length];
-    const aside = [-ahead[1], ahead[0]];
-    const height = ALTITUDE_M + 14 * Math.sin(seconds * 0.23);
-
-    let cursor = 0;
-    /** One box: its middle, `forward` and `right` of the sleigh and `up` from its runners, then its size. */
-    const box = (
-        forward: number,
-        right: number,
-        up: number,
-        long: number,
-        wide: number,
-        tall: number,
-        paint: number,
-    ) => {
-        out[cursor++] = at[0] + (ahead[0] * forward + aside[0] * right) * SCALE;
-        out[cursor++] = at[1] + (ahead[1] * forward + aside[1] * right) * SCALE;
-        out[cursor++] = ahead[0];
-        out[cursor++] = ahead[1];
-        out[cursor++] = (long / 2) * SCALE;
-        out[cursor++] = (wide / 2) * SCALE;
-        out[cursor++] = tall * SCALE;
-        out[cursor++] = height + up * SCALE;
-        out[cursor++] = 0.5;
-        out[cursor++] = PROP;
-        out[cursor++] = paint;
-        out[cursor++] = 0;
+    const pose: Pose = {
+        x,
+        z,
+        ahead: [heading[0] / length, heading[1] / length],
+        base: ALTITUDE_M + 14 * Math.sin(seconds * 0.23),
     };
+
+    const writer = boxWriter(out);
+    /** One box: its middle, `forward` and `right` of the sleigh and `up` from its runners, then its size. */
+    const box = (forward: number, right: number, up: number, long: number, wide: number, tall: number, paint: number) =>
+        writer.put(
+            pose,
+            forward * SCALE,
+            right * SCALE,
+            up * SCALE,
+            long * SCALE,
+            wide * SCALE,
+            tall * SCALE,
+            PROP,
+            paint,
+        );
 
     // The sleigh: runners, tub, a high back and a dash, with a lantern at each front corner.
     box(0.2, -0.75, 0, 4.4, 0.12, 0.14, GOLD);
@@ -125,7 +108,7 @@ export function fly(seconds: number, out: Float32Array<ArrayBuffer>): Float32Arr
     const [lead] = TEAM[TEAM.length - 1];
     box(lead + 1.4, 0, 1.6 + 0.16 * Math.sin(seconds * 7.5 + (TEAM.length - 1) * 1.3), 0.2, 0.2, 0.2, RED_NOSE);
 
-    if (cursor !== SANTA_BOXES * FLOATS_PER_BOX) {
+    if (writer.count !== SANTA_BOXES) {
         throw new Error('The sleigh has lost a box.');
     }
     return out;

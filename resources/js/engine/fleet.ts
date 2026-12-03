@@ -9,6 +9,7 @@ import {
     PORT,
     PROP,
     type Pose,
+    RUST,
     SAIL,
     STARBOARD,
     STEEL,
@@ -45,7 +46,6 @@ const HALVES_M = [
     [4.2, 1.4],
 ];
 const KNOTS_M_PER_S = [6.5, 4, 2.8, 3.4];
-const RUST = 15;
 /** Hull paints from the buildings' palette, and cabin paints from `coachwork`. */
 const HULLS = [0, 4, 11, 5, 0, 13];
 const SALOONS = [4, 6, 5, 9];
@@ -55,13 +55,18 @@ interface Boat {
     kind: number;
     paint: number;
     trim: number;
-    /** Where it is at a moment: metres east along the river and how far across, from -1 on the north bank to 1 on the south. */
-    course(seconds: number): [number, number];
+    /** Where it is at a moment: metres east along the river, and how far across, from -1 on the north bank to 1 on the south. */
+    east(seconds: number): number;
+    across(seconds: number): number;
     /** How fast it is going, as a share of full ahead. */
     way: number;
 }
 
-export type Fleet = ReturnType<typeof createFleet>;
+/** Something boats must steer for: where it stands along the river, and the lanes that are open past it. */
+interface Crossing {
+    x: number;
+    gaps: number[];
+}
 
 /**
  * What sails on the river: launches, tour boats and barges that keep to the right and go under the
@@ -77,23 +82,33 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
     const step = reaches > 1 ? river[3] - river[0] : 1;
     const length = step * Math.max(reaches - 1, 1);
 
-    /** The middle of the river and half its width, `x` metres east of the middle of the city. */
-    const channel = (x: number): [number, number] => {
-        const along = Math.min(Math.max((x - west) / step, 0), reaches - 1.001);
+    const reachAt = (x: number) => Math.min(Math.max((x - west) / step, 0), reaches - 1.001);
+    const midstreamOf = (reach: number) => river[Math.min(Math.max(reach, 0), reaches - 1) * 3 + 1];
+    /** The middle of the river, `x` metres east of the middle of the city. */
+    const midstream = (x: number) => {
+        const along = reachAt(x);
         const index = Math.floor(along);
-        const part = along - index;
-        const z = [index - 1, index, index + 1, index + 2].map(
-            (reach) => river[Math.min(Math.max(reach, 0), reaches - 1) * 3 + 1],
+        return smooth(
+            midstreamOf(index - 1),
+            midstreamOf(index),
+            midstreamOf(index + 1),
+            midstreamOf(index + 2),
+            along - index,
         );
-        return [smooth(z, part), river[index * 3 + 2] + (river[index * 3 + 5] - river[index * 3 + 2]) * part];
+    };
+    /** Half the river's width there. */
+    const halfWidth = (x: number) => {
+        const along = reachAt(x);
+        const index = Math.floor(along);
+        return river[index * 3 + 2] + (river[index * 3 + 5] - river[index * 3 + 2]) * (along - index);
     };
 
     // Every bridge, by where it crosses, with the middle of each gap between its piers.
-    const bridges: { x: number; gaps: number[] }[] = [];
+    const bridges: Crossing[] = [];
     // And whatever else stands in the water, with the lanes left open beside it.
-    const obstacles: { x: number; gaps: number[] }[] = [];
+    const obstacles: Crossing[] = [];
     if (reaches >= 4) {
-        const side = (node: number) => geometry.nodes[node * 2 + 1] > channel(geometry.nodes[node * 2])[0];
+        const side = (node: number) => geometry.nodes[node * 2 + 1] > midstream(geometry.nodes[node * 2]);
         for (let street = 0; street < geometry.streets.length / 4; street++) {
             const [from, to] = [geometry.edges[street * 4] & 0xffff, geometry.edges[street * 4] >>> 16];
             if (side(from) === side(to)) {
@@ -106,14 +121,14 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
             ];
             const run = Math.hypot(sx - nx, sz - nz);
             const middle = [(nx + sx) / 2, (nz + sz) / 2];
-            const [midstream, water] = channel(middle[0]);
-            const slope = (channel(middle[0] + 1)[0] - channel(middle[0] - 1)[0]) / 2;
-            const offset = (midstream - middle[1]) / Math.hypot(1, slope);
+            const water = halfWidth(middle[0]);
+            const slope = (midstream(middle[0] + 1) - midstream(middle[0] - 1)) / 2;
+            const offset = (midstream(middle[0]) - middle[1]) / Math.hypot(1, slope);
             const piers = Math.max(1, Math.round((water * 2) / PIER_SPACING_M));
             const gaps = Array.from({ length: piers + 1 }, (_, gap) => {
                 const along = offset - water + (water * 2 * (gap + 0.5)) / (piers + 1);
                 const [x, z] = [middle[0] + ((sx - nx) / run) * along, middle[1] + ((sz - nz) / run) * along];
-                return (z - channel(x)[0]) / channel(x)[1];
+                return (z - midstream(x)) / halfWidth(x);
             });
             bridges.push({ x: middle[0], gaps });
             if (geometry.roads[street * 4] === HIGHWAY) {
@@ -122,17 +137,20 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
         }
         bridges.sort((a, b) => a.x - b.x);
     }
+    /** Everything a boat has to line up for. */
+    const crossings = [...bridges, ...obstacles];
 
     /** How far across the river a boat that keeps `lane` across it is at `x`, once it has lined up for any bridge. */
     const steer = (x: number, lane: number) => {
         let across = lane;
         let most = 0;
-        for (const bridge of [...bridges, ...obstacles]) {
-            const away = Math.abs(x - bridge.x);
+        for (const crossing of crossings) {
+            const away = Math.abs(x - crossing.x);
             if (away < APPROACH_M[0]) {
-                const gap = bridge.gaps.reduce((best, each) =>
-                    Math.abs(each - lane) < Math.abs(best - lane) ? each : best,
-                );
+                let gap = crossing.gaps[0];
+                for (const each of crossing.gaps) {
+                    gap = Math.abs(each - lane) < Math.abs(gap - lane) ? each : gap;
+                }
                 const part = Math.min(Math.max((APPROACH_M[0] - away) / (APPROACH_M[0] - APPROACH_M[1]), 0), 1);
                 const lined = part * part * (3 - 2 * part);
                 if (lined >= most) {
@@ -143,10 +161,8 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
         }
         return across;
     };
-    const place = (x: number, lane: number): [number, number] => {
-        const [z, half] = channel(x);
-        return [x, z + steer(x, lane) * half];
-    };
+    /** How far south of the middle of the city a boat keeping `lane` is at `x`. */
+    const southing = (x: number, lane: number) => midstream(x) + steer(x, lane) * halfWidth(x);
 
     const boats: Boat[] = [];
     if (reaches >= 4) {
@@ -175,20 +191,14 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
                 kind,
                 paint: kind === BARGE ? RUST : pick(HULLS),
                 trim: kind === BARGE ? pick(CARGOES) : pick(SALOONS),
-                course: (seconds) => [
-                    west + ((((start + heading * knots * seconds) % length) + length) % length),
-                    lane,
-                ],
+                east: (seconds) => west + ((((start + heading * knots * seconds) % length) + length) % length),
+                across: () => lane,
                 way: 1,
             });
         });
 
         // Yachts keep to the open water between two bridges, beating up one side and running down the other.
-        const stops = [
-            west,
-            ...[...bridges, ...obstacles].map((bridge) => bridge.x).sort((a, b) => a - b),
-            west + length,
-        ];
+        const stops = [west, ...crossings.map((crossing) => crossing.x).sort((a, b) => a - b), west + length];
         const open = stops
             .slice(1)
             .map((stop, index) => [stops[index], stop])
@@ -204,10 +214,8 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
                 kind: YACHT,
                 paint: pick(HULLS),
                 trim: 0,
-                course: (seconds) => [
-                    middle + reach * Math.sin(seconds * turn + begun),
-                    0.5 * Math.cos(seconds * turn + begun),
-                ],
+                east: (seconds) => middle + reach * Math.sin(seconds * turn + begun),
+                across: (seconds) => 0.5 * Math.cos(seconds * turn + begun),
                 way: 0.7,
             });
         }
@@ -215,13 +223,20 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
         // Launches and yachts tied up along the walls, away from the bridges.
         for (let berth = 0; berth < 9; berth++) {
             const x = west + 170 + random() * (length - 340);
-            if ([...bridges, ...obstacles].some((bridge) => Math.abs(bridge.x - x) < 60)) {
+            if (crossings.some((crossing) => Math.abs(crossing.x - x) < 60)) {
                 continue;
             }
             const bank = berth % 2 === 0 ? 1 : -1;
-            const lane = bank * (1 - 3.2 / channel(x)[1]);
+            const lane = bank * (1 - 3.2 / halfWidth(x));
             const kind = berth % 3 === 2 ? TOUR_BOAT : LAUNCH;
-            boats.push({ kind, paint: pick(HULLS), trim: pick(SALOONS), course: () => [x, lane], way: 0 });
+            boats.push({
+                kind,
+                paint: pick(HULLS),
+                trim: pick(SALOONS),
+                east: () => x,
+                across: () => lane,
+                way: 0,
+            });
         }
     }
 
@@ -229,6 +244,8 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
     const glows = new Float32Array(boats.length * FLOATS_PER_GLOW);
     const writer = boxWriter(boxes);
     const pose: Pose = { x: 0, z: 0, ahead: [1, 0], base: WATERLINE_M };
+    /** The first of each boat's boxes, as of the last `sail`. */
+    const firstBox = new Uint16Array(boats.length);
 
     const lights = (forward: number, out: number, up: number, stern: number, sternUp: number) => {
         writer.put(pose, forward, -out, up, 0.2, 0.2, 0.2, PROP, PORT);
@@ -281,39 +298,46 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
         sail(seconds: number) {
             writer.seek(0);
             let washes = 0;
-            boats.forEach((boat, index) => {
-                const [x, lane] = boat.course(seconds);
-                const [nextX, nextLane] = boat.course(seconds + 0.5);
-                const here = place(x, lane);
+            for (let index = 0; index < boats.length; index++) {
+                const boat = boats[index];
+                const x = boat.east(seconds);
+                const lane = boat.across(seconds);
                 // A boat going nowhere lies along the wall.
-                const there = boat.way > 0 ? place(nextX, nextLane) : place(x + 1, lane);
-                const run = Math.hypot(there[0] - here[0], there[1] - here[1]) || 1;
-                [pose.x, pose.z] = here;
-                pose.ahead = [(there[0] - here[0]) / run, (there[1] - here[1]) / run];
+                const nextX = boat.way > 0 ? boat.east(seconds + 0.5) : x + 1;
+                const nextLane = boat.way > 0 ? boat.across(seconds + 0.5) : lane;
+                pose.x = x;
+                pose.z = southing(x, lane);
+                const nextZ = southing(nextX, nextLane);
+                const run = Math.hypot(nextX - x, nextZ - pose.z) || 1;
+                pose.ahead[0] = (nextX - x) / run;
+                pose.ahead[1] = (nextZ - pose.z) / run;
                 pose.base = WATERLINE_M + 0.05 * Math.sin(seconds * 1.1 + index * 2.4);
+                firstBox[index] = writer.count;
                 build(boat);
 
                 if (boat.way > 0) {
-                    const [long, beam] = HALVES_M[boat.kind];
-                    glows.set(
-                        [pose.x, pose.z, pose.ahead[0], pose.ahead[1], long, beam, WASH, boat.way],
-                        washes++ * FLOATS_PER_GLOW,
-                    );
+                    const wash = washes++ * FLOATS_PER_GLOW;
+                    glows[wash] = pose.x;
+                    glows[wash + 1] = pose.z;
+                    glows[wash + 2] = pose.ahead[0];
+                    glows[wash + 3] = pose.ahead[1];
+                    glows[wash + 4] = HALVES_M[boat.kind][0];
+                    glows[wash + 5] = HALVES_M[boat.kind][1];
+                    glows[wash + 6] = WASH;
+                    glows[wash + 7] = boat.way;
                 }
-            });
+            }
             this.moving.count = writer.count;
             this.moving.glowCount = washes;
         },
 
         /** Where a boat was last put, and how far across the river that is: -1 at the north bank and 1 at the south. For tests. */
         berth(boat: number) {
-            const before = boats.slice(0, boat).reduce((sum, each) => sum + BOXES[each.kind], 0);
-            const [x, z] = boxes.subarray(before * FLOATS_PER_BOX);
-            const [middle, half] = channel(x);
+            const [x, z] = boxes.subarray(firstBox[boat] * FLOATS_PER_BOX);
             return {
                 x,
                 z,
-                across: (z - middle) / half,
+                across: (z - midstream(x)) / halfWidth(x),
                 kind: boats[boat].kind,
                 under: bridges.some((bridge) => Math.abs(bridge.x - x) < 8),
             };
@@ -323,11 +347,8 @@ export function createFleet(geometry: CityGeometry, seed = 1) {
     };
 }
 
-/** Boxes in a launch, a tour boat, a barge and a yacht. */
-const BOXES = [6, 7, 9, 10];
-
 /** A smooth curve through four evenly spaced values, between the second and the third: `curve` in the simulation's city. */
-function smooth([a, b, c, d]: number[], part: number): number {
+function smooth(a: number, b: number, c: number, d: number, part: number): number {
     return (
         0.5 *
         (2 * b +

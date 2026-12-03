@@ -18,8 +18,6 @@ const ALIGNMENT = 0.8;
 /** The pull toward the place over the river that the flock is making for. */
 const HOMING = 0.25;
 
-export type Birds = ReturnType<typeof createBirds>;
-
 /** A flock of gulls that wheels up and down the river. Scenery, like the traffic. */
 export function createBirds(geometry: CityGeometry, seed = 1) {
     const random = mulberry(seed);

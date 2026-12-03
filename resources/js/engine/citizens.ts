@@ -1,4 +1,4 @@
-import { type Frame, type Gpu, type Surface, compute, draw, storage } from 'vgpu';
+import { type Draw, type Frame, type Gpu, type StorageBuffer, type Surface, compute, draw, storage } from 'vgpu';
 
 import type { CityPack } from '../net/worldFiles';
 import arriveShader from '../shaders/agents/arrive.wgsl';
@@ -9,8 +9,9 @@ import spriteShader from '../shaders/agents/sprites.wgsl';
 import streetShader from '../shaders/agents/streets.wgsl';
 import tickShader from '../shaders/agents/tick.wgsl';
 import { focalLength } from './camera';
-import { ROAD_HALF_WIDTHS_M, cityGeometry } from './cityGeometry';
+import { type CityGeometry, ROAD_HALF_WIDTHS_M, cityGeometry } from './cityGeometry';
 
+/** The state of a citizen who is on the street: `WALKING` in the shaders under `shaders/agents`. */
 export const WALKING = 1;
 
 const AGENT_BYTES = 16;
@@ -48,8 +49,8 @@ export async function createCitizens(
     routing: ArrayBuffer,
     population: number,
     maxDepartsPerTick: number,
+    world: CityGeometry = cityGeometry(city),
 ) {
-    const world = cityGeometry(city);
     const nodeCount = city.columns * city.rows;
     const groups = Math.ceil(population / 256);
 
@@ -93,22 +94,9 @@ export async function createCitizens(
     const settle = compute(gpu, settleShader, { set: { arrived, afoot, warmth, tread } });
     const depart = compute(gpu, departShader, { set: { agents, outEdges, hops, departs } });
     const cull = compute(gpu, cullShader, { set: { agents, edges, nodes, visible, args, kerbs } });
-    const roads = draw(gpu, {
-        shader: streetShader,
-        vertices: 6,
-        instances: world.streets.length / 4,
-        set: { streets },
-    });
-    const sprites = draw(gpu, { shader: spriteShader, vertices: 6, blend: 'premultiplied', set: { visible } });
-    await Promise.all([
-        tick.compile(),
-        depart.compile(),
-        cull.compile(),
-        arrive.compile(),
-        settle.compile(),
-        roads.compile(output),
-        sprites.compile(output),
-    ]);
+    // Only `render` draws with these, and the city never calls it: they are made when it is first asked for.
+    let bare: { roads: Draw; sprites: Draw } | undefined;
+    await Promise.all([tick.compile(), depart.compile(), cull.compile(), arrive.compile(), settle.compile()]);
 
     return {
         population,
@@ -177,6 +165,17 @@ export async function createCitizens(
         render(frame: Frame, viewProj: Float32Array, alpha: number) {
             const [width, height] = output.size;
 
+            bare ??= {
+                roads: draw(gpu, {
+                    shader: streetShader,
+                    vertices: 6,
+                    instances: world.streets.length / 4,
+                    set: { streets },
+                }),
+                sprites: draw(gpu, { shader: spriteShader, vertices: 6, blend: 'premultiplied', set: { visible } }),
+            };
+            const { roads, sprites } = bare;
+
             this.cull(frame, viewProj, alpha);
             roads.set({ params: { viewProj } });
             sprites.set({
@@ -209,7 +208,35 @@ export async function createCitizens(
         async read(): Promise<Uint32Array> {
             return new Uint32Array(await agents.read());
         },
+
+        /** Give back what these citizens hold on the GPU, as when a city of another size takes their place. */
+        dispose() {
+            [tick, arrive, settle, depart, cull, bare?.roads, bare?.sprites].forEach((pipeline) => pipeline?.dispose());
+            [
+                agents,
+                edges,
+                outEdges,
+                nodes,
+                streets,
+                hops,
+                kerbs,
+                setbacks,
+                departs,
+                visible,
+                args,
+                arrived,
+                afoot,
+                warmth,
+                tread,
+                doors,
+            ].forEach(free);
+        },
     };
+}
+
+/** vgpu frees a buffer with its device, and its handle can free one sooner, though the type it gives out does not say so. */
+function free(buffer: StorageBuffer) {
+    (buffer as StorageBuffer & { destroy?: () => void }).destroy?.();
 }
 
 /** The middle of the kerb, in metres from the middle of the road, for each direction of each street. */

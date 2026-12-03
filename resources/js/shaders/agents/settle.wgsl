@@ -9,6 +9,7 @@
 @group(0) @binding(3) var<storage, read_write> tread: array<f32>;
 
 // At ten ticks a second an arrival's glow halves in about three and a half seconds.
+// `CUSTOMERS_A_MINUTE` in `engine/citizens.ts` is worked out from this; change the two together.
 const WARMTH_KEPT: f32 = 0.98;
 // Slow enough that a kerb's glow drifts rather than flickers as walkers step on and off it.
 const TREAD_KEPT: f32 = 0.985;

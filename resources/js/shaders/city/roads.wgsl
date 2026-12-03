@@ -4,7 +4,8 @@
 // Where streets meet, at any angle, the asphalt runs together and the kerbs go round the outside,
 // and no street's rounded end is painted across the lanes of the next.
 
-import { Scene, finish, hash1, lin, shade, sunlight } from "./scene.wgsl";
+import { CORNERS } from "../quad.wgsl";
+import { LAMPLIGHT, Scene, finish, hash1, lin, shade, sunlight } from "./scene.wgsl";
 
 @group(0) @binding(0) var<uniform> scene: Scene;
 // Each street's two ends, in metres.
@@ -25,20 +26,16 @@ struct Varyings {
     @location(3) @interpolate(flat) way: vec3f,
 }
 
-const CORNERS = array<vec2f, 6>(
-    vec2f(0.0, -1.0), vec2f(1.0, -1.0), vec2f(0.0, 1.0),
-    vec2f(0.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-);
-
 const LOCAL: u32 = 0u;
 const COLLECTOR: u32 = 1u;
 const ARTERIAL: u32 = 2u;
 const HIGHWAY: u32 = 3u;
-// `Road::half_width_m` in the simulation.
+// `Road::half_width_m` in the simulation, and `ROAD_HALF_WIDTHS_M` in `engine/cityGeometry.ts`.
 const HALF_WIDTHS_M = array<f32, 4>(5.0, 6.5, 9.0, 14.0);
+// Also `KERB_M` in `engine/citizens.ts`, which walks the citizens along the middle of it.
 const KERB_M: f32 = 0.9;
+// The traffic keeps to the lanes drawn here: `LANES_M` in `engine/traffic.ts`.
 const LANE_M: f32 = 3.5;
-const LAMP = vec3f(1.0, 0.788, 0.541);
 const WHITE = vec3f(0.95, 0.93, 0.88);
 const YELLOW = vec3f(0.95, 0.74, 0.22);
 
@@ -48,7 +45,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
     let street = streets[instance % count];
     let way = classes[instance % count];
     let half = HALF_WIDTHS_M[u32(way.x)];
-    let corner = CORNERS[vertex];
+    let corner = vec2f(CORNERS[vertex].x * 0.5 + 0.5, CORNERS[vertex].y);
     let span = distance(street.xy, street.zw);
     let along = (street.zw - street.xy) / span;
     let across = vec2f(-along.y, along.x);
@@ -170,7 +167,7 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
     let pool = exp(-to_corner * to_corner / 220.0);
     // A highway is lit from end to end, by tall lamps down its middle.
     let lit = max(pool, f32(rank == HIGHWAY) * 0.55 * (0.7 + 0.3 * cos(in.lane.x * 0.196)));
-    color += albedo * lin(LAMP) * 2.2 * lit * scene.night;
+    color += albedo * lin(LAMPLIGHT) * 2.2 * lit * scene.night;
 
     return finish(scene, color, in.world);
 }

@@ -1,5 +1,6 @@
 // The pavement, the cake board the city stands on, and the dark tabletop beyond it.
 
+import { CORNERS } from "../quad.wgsl";
 import { skyUv } from "./atmosphere.wgsl";
 import { Scene, finish, hash1, lin, shade, sunlight } from "./scene.wgsl";
 
@@ -19,11 +20,6 @@ struct Varyings {
     @builtin(position) position: vec4f,
     @location(0) world: vec3f,
 }
-
-const CORNERS = array<vec2f, 6>(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-);
 
 const REACH_M: f32 = 30000.0;
 const BOARD_MARGIN_M: f32 = 170.0;
