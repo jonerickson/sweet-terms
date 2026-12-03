@@ -1,43 +1,90 @@
-use std::time::Duration;
-
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::body::Bytes;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use city_sim::protocol::{self, FrameKind};
 use laravel::prelude::*;
-use tokio::time::MissedTickBehavior;
+use tokio::sync::broadcast::error::RecvError;
 
-const TICK: Duration = Duration::from_millis(100);
+use crate::realtime::{Joined, WorldFeed};
 
-// Spike payload: stands in for a tick's departure records until the simulation feeds this socket...
-const PLACEHOLDER_PAYLOAD: [u8; 2048] = [0; 2048];
-
-pub async fn show(upgrade: WebSocketUpgrade) -> Response {
-    Response::new(upgrade.on_upgrade(stream_ticks))
+/// The keyframe a client holds, identifying where in the stream it needs to join.
+#[laravel::query]
+pub struct Join {
+    epoch: u16,
+    after: u32,
 }
 
-async fn stream_ticks(mut socket: WebSocket) {
-    let mut ticker = tokio::time::interval(TICK);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut tick = 0;
+pub async fn show(Query(join): Query<Join>, feed: Inject<WorldFeed>, upgrade: WebSocketUpgrade) -> Response {
+    feed.listen();
+    let feed = WorldFeed::clone(&feed);
+
+    Response::new(upgrade.on_upgrade(move |socket| stream_world(socket, feed, join)))
+}
+
+async fn stream_world(mut socket: WebSocket, feed: WorldFeed, join: Join) {
+    let Some(Joined { backlog, mut live }) = feed.join(join.epoch, join.after) else {
+        let _ = send(&mut socket, resync()).await;
+        let _ = socket.send(Message::Close(None)).await;
+        return;
+    };
+
+    for frame in backlog {
+        if send(&mut socket, frame).await.is_err() {
+            return;
+        }
+    }
 
     loop {
         tokio::select! {
-            _ = ticker.tick() => {
-                let frame = protocol::frame(FrameKind::Tick, 0, tick, &PLACEHOLDER_PAYLOAD);
-                if socket.send(Message::Binary(frame.into())).await.is_err() {
+            frame = live.recv() => {
+                let frame = match frame {
+                    Ok(frame) if frame.first() == Some(&(FrameKind::GoAway as u8)) => {
+                        let _ = send(&mut socket, frame).await;
+                        let _ = socket.send(Message::Close(Some(restarting()))).await;
+                        break;
+                    }
+                    // The simulation restarted: what this client holds describes a city that is gone.
+                    Ok(frame) if epoch_of(&frame) != Some(join.epoch) => resync(),
+                    Ok(frame) => frame,
+                    // A socket too slow to keep up starts over from a fresh keyframe...
+                    Err(RecvError::Lagged(_)) => resync(),
+                    Err(RecvError::Closed) => break,
+                };
+                let is_resync = frame.first() == Some(&(FrameKind::Resync as u8));
+                if send(&mut socket, frame).await.is_err() || is_resync {
                     break;
                 }
-                tick += 1;
             }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Binary(ping))) => {
-                    let pong = protocol::frame(FrameKind::Pong, 0, tick, &ping);
-                    if socket.send(Message::Binary(pong.into())).await.is_err() {
+                    let pong = protocol::frame(FrameKind::Pong, 0, 0, &ping);
+                    if send(&mut socket, pong.into()).await.is_err() {
                         break;
                     }
                 }
+                // Dropping the socket is the reply: carrying on would stream to a client that has
+                // said goodbye, and the browser holds the connection open until it hears back.
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                 Some(Ok(_)) => {}
-                Some(Err(_)) | None => break,
             },
         }
     }
+}
+
+async fn send(socket: &mut WebSocket, frame: Bytes) -> Result<(), axum::Error> {
+    socket.send(Message::Binary(frame)).await
+}
+
+fn epoch_of(frame: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes([*frame.get(2)?, *frame.get(3)?]))
+}
+
+fn restarting() -> CloseFrame {
+    CloseFrame {
+        code: close_code::RESTART,
+        reason: "restarting".into(),
+    }
+}
+
+fn resync() -> Bytes {
+    protocol::frame(FrameKind::Resync, 0, 0, &[]).into()
 }
