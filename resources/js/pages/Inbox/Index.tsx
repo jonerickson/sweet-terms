@@ -1,8 +1,9 @@
 import { Link } from '@inertiajs/react';
-import type { ReactNode } from 'react';
 
-import CityLayout, { Panel } from '../../layouts/CityLayout';
-import { dough } from '../../support/terms';
+import { Row } from '../../components/Figures';
+import Panel from '../../components/Panel';
+import { deadline } from '../../support/dates';
+import { owed } from '../../support/terms';
 
 type Kind = 'in_the_red' | 'option_open' | 'lease_ending' | 'empty_parcel' | 'counter_waiting';
 
@@ -32,7 +33,7 @@ const WORDS: Record<Kind, { title: string; body: (when: string) => string; paper
     option_open: {
         title: 'Option to renew',
         body: (when) => `Take it up by ${when}, or the lease ends with its term.`,
-        paper: '#E6DDF3',
+        paper: 'var(--color-lilac)',
     },
     lease_ending: {
         title: 'Lease ending',
@@ -51,8 +52,7 @@ const WORDS: Record<Kind, { title: string; body: (when: string) => string; paper
     },
 };
 
-const when = (due: string | null) =>
-    due ? new Date(due).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' }) : '';
+const when = (due: string | null) => (due ? deadline(due) : '');
 
 export default function Index({ notes, report }: { notes: Note[]; report: Report }) {
     const urgent = notes.filter((note) => note.urgent).length;
@@ -60,7 +60,7 @@ export default function Index({ notes, report }: { notes: Note[]; report: Report
     return (
         <Panel kicker={urgent > 0 ? `${urgent} needing you today` : 'Nothing pressing'} title="Inbox">
             {notes.length === 0 && (
-                <p className="text-sm text-[#3A2A25]/75">No dates coming up and nothing standing empty.</p>
+                <p className="text-sm text-ink/75">No dates coming up and nothing standing empty.</p>
             )}
             <ul className="flex flex-col gap-3">
                 {notes.map((note, index) => {
@@ -73,12 +73,12 @@ export default function Index({ notes, report }: { notes: Note[]; report: Report
                             <p className="flex items-baseline justify-between gap-3">
                                 <span className="font-serif text-lg italic">{words.title}</span>
                                 {note.parcel_number !== null && (
-                                    <span className="font-mono text-xs text-[#3A2A25]/60">№ {note.parcel_number}</span>
+                                    <span className="font-mono text-xs text-ink/60">№ {note.parcel_number}</span>
                                 )}
                             </p>
                             <p className="mt-1 text-sm">{words.body(when(note.due))}</p>
                             {note.urgent && (
-                                <p className="mt-2 font-mono text-[0.65rem] tracking-widest text-[#B3261E] uppercase">
+                                <p className="mt-2 font-mono text-[0.65rem] tracking-widest text-alarm uppercase">
                                     Today or tomorrow
                                 </p>
                             )}
@@ -109,26 +109,15 @@ export default function Index({ notes, report }: { notes: Note[]; report: Report
                 <Line name="Wages" amount={report.wages} />
                 <Line name="Rent" amount={report.rent} />
                 {report.other !== 0 && <Line name="Deposits, fit-outs and the rest" amount={report.other} />}
-                <dt className="border-t border-[#3A2A25]/15 pt-2 font-medium">Net</dt>
+                <dt className="border-t border-ink/15 pt-2 font-medium">Net</dt>
                 <dd
-                    className={`border-t border-[#3A2A25]/15 pt-2 text-right font-mono font-medium tabular-nums ${report.net < 0 ? 'text-[#B3261E]' : ''}`}
+                    className={`border-t border-ink/15 pt-2 text-right font-mono font-medium tabular-nums ${report.net < 0 ? 'text-alarm' : ''}`}
                 >
-                    {signed(report.net)}
+                    {owed(report.net)}
                 </dd>
             </dl>
         </Panel>
     );
 }
 
-Index.layout = (page: ReactNode) => <CityLayout>{page}</CityLayout>;
-
-const signed = (amount: number) => (amount < 0 ? `−${dough(-amount)}` : dough(amount));
-
-function Line({ name, amount }: { name: string; amount: number }) {
-    return (
-        <>
-            <dt className="text-[#3A2A25]/60">{name}</dt>
-            <dd className="text-right font-mono tabular-nums">{signed(amount)}</dd>
-        </>
-    );
-}
+const Line = ({ name, amount }: { name: string; amount: number }) => <Row label={name}>{owed(amount)}</Row>;

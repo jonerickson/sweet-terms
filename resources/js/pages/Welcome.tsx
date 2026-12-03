@@ -1,9 +1,10 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { type ReactNode, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 
-import { backstage, stage, subscribe } from '../engine/stage';
-import CityLayout, { clockTime } from '../layouts/CityLayout';
-import { words } from '../support/terms';
+import { useCity, useCityStat, useFailure } from '../engine/stage';
+import { clockTime } from '../support/day';
+import { landlordsByName } from '../support/landlords';
+import { MAX_YEARS, capitalised, spelled, words } from '../support/terms';
 import { TRADES, TRADE_COLOURS } from '../support/trades';
 
 const GLOW = '0 0 0.35em rgba(242,179,61,0.35), 0 0.04em 0.5em rgba(27,21,48,0.9)';
@@ -12,7 +13,10 @@ const delay = (ms: number) => ({ animationDelay: `${ms}ms` });
 /** The front door: the live city with the game's name across it and one notice pinned up, to let. */
 export default function Welcome() {
     const { player } = usePage<{ player: { name: string } | null }>().props;
-    const { city, stats, failure } = useSyncExternalStore(subscribe, stage, backstage);
+    const opened = useCity() !== null;
+    const failure = useFailure();
+    const time = useCityStat((stats) => clockTime(stats.day));
+    const citizens = useCityStat((stats) => stats.citizens);
 
     return (
         <main className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -23,29 +27,29 @@ export default function Welcome() {
                 />
             </Head>
 
-            <Dusk gone={city !== null} />
+            <Dusk gone={opened} />
             <div className="absolute inset-0 bg-[linear-gradient(to_top,rgba(27,21,48,0.92),rgba(27,21,48,0.45)_38%,transparent_62%),linear-gradient(to_bottom,rgba(27,21,48,0.7),transparent_20%)]" />
 
             <p
-                className="absolute top-6 left-6 flex items-center gap-2.5 text-sm text-[#FFF6E9]/90 drop-shadow-[0_1px_8px_rgba(27,21,48,0.8)] sm:top-8 sm:left-10"
+                className="absolute top-6 left-6 flex items-center gap-2.5 text-sm text-paper/90 drop-shadow-lettering sm:top-8 sm:left-10"
                 aria-live="polite"
             >
                 {failure ? (
                     `The city could not be shown here: ${failure}`
-                ) : stats ? (
+                ) : time ? (
                     <>
                         <span className="relative flex size-2">
-                            <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#E0456B] opacity-60 motion-reduce:hidden" />
-                            <span className="relative size-2 rounded-full bg-[#E0456B]" />
+                            <span className="absolute inline-flex size-full animate-ping rounded-full bg-rose opacity-60 motion-reduce:hidden" />
+                            <span className="relative size-2 rounded-full bg-rose" />
                         </span>
-                        <span className="tabular-nums">{clockTime(stats.day)} in Crumbtown, live</span>
+                        <span className="tabular-nums">{time} in Crumbtown, live</span>
                     </>
                 ) : (
                     'Opening the city…'
                 )}
             </p>
-            {city && (
-                <p className="absolute top-6 right-6 text-sm text-[#FFF6E9]/75 drop-shadow-[0_1px_8px_rgba(27,21,48,0.8)] max-sm:hidden sm:top-8 sm:right-10">
+            {opened && (
+                <p className="absolute top-6 right-6 text-sm text-paper/75 drop-shadow-lettering max-sm:hidden sm:top-8 sm:right-10">
                     Drag to wander, scroll to lean in, press R for the engine room
                 </p>
             )}
@@ -53,7 +57,7 @@ export default function Welcome() {
             <div className="absolute inset-x-0 bottom-0 flex flex-col gap-7 p-6 sm:p-10 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
                 <div className="min-w-0">
                     <h1
-                        className="font-serif text-[clamp(4.5rem,min(16vw,31vh),16rem)] leading-[0.76] tracking-[-0.02em] text-[#FFF6E9] italic"
+                        className="font-serif text-[clamp(4.5rem,min(16vw,31vh),16rem)] leading-[0.76] tracking-[-0.02em] text-paper italic"
                         style={{ textShadow: GLOW }}
                     >
                         <span className="block motion-safe:animate-rise">Sweet</span>
@@ -62,12 +66,12 @@ export default function Welcome() {
                         </span>
                     </h1>
                     <p
-                        className="mt-[clamp(1.25rem,4vh,2.5rem)] max-w-[36ch] text-lg leading-snug text-[#FFF6E9]/90 motion-safe:animate-rise sm:text-xl [@media(max-height:560px)]:hidden"
+                        className="mt-[clamp(1.25rem,4vh,2.5rem)] max-w-[36ch] text-lg leading-snug text-paper/90 motion-safe:animate-rise sm:text-xl [@media(max-height:560px)]:hidden"
                         style={delay(420)}
                     >
                         One small city, shared by the whole company.{' '}
-                        {stats?.citizens ? stats.citizens.toLocaleString() : 'A hundred thousand'} citizens want
-                        feeding, and every shopfront is to let. Sign a better lease than your colleagues.
+                        {citizens ? citizens.toLocaleString() : 'A hundred thousand'} citizens want feeding, and every
+                        shopfront is to let. Sign a better lease than your colleagues.
                     </p>
                 </div>
 
@@ -79,19 +83,19 @@ export default function Welcome() {
     );
 }
 
-Welcome.layout = (page: ReactNode) => <CityLayout>{page}</CityLayout>;
-
 /** The term sheet in a shop window, on the same paper as every panel in the game. */
 function Notice({ signedInAs }: { signedInAs?: string }) {
     return (
-        <section className="pointer-events-auto w-full rounded-2xl bg-[#FFF6E9] text-[#3A2A25] shadow-[0_18px_60px_rgba(27,21,48,0.65)] lg:w-[22rem] lg:-rotate-2">
+        <section className="pointer-events-auto w-full rounded-2xl bg-paper text-ink shadow-panel lg:w-[22rem] lg:-rotate-2">
             <div className="px-6 pt-5 max-lg:hidden [@media(max-height:640px)]:hidden">
-                <p className="text-xs font-medium text-[#E0456B]">Crumbtown, every district</p>
+                <p className="text-xs font-medium text-rose">Crumbtown, every district</p>
                 <h2 className="mt-1.5 font-serif text-[2rem] leading-none italic">Shopfronts to let</h2>
                 <dl className="mt-4 text-sm">
-                    <Clause name="Term">One to six years. A year is a real week.</Clause>
+                    <Clause name="Term">
+                        {capitalised(spelled(1))} to {spelled(MAX_YEARS)} years. A year is a real week.
+                    </Clause>
                     <Clause name="Rent">By the day, and open to offers.</Clause>
-                    <Clause name="Landlords">Nana Dolce, Barb Granite and Skip Fairweather.</Clause>
+                    <Clause name="Landlords">{landlordsByName()}.</Clause>
                     <Clause name="Suits">
                         <ul className="flex flex-wrap gap-x-3 gap-y-1">
                             {TRADES.map((trade) => (
@@ -110,13 +114,13 @@ function Notice({ signedInAs }: { signedInAs?: string }) {
 
             <Link
                 href={signedInAs ? '/city' : '/login'}
-                className="group flex items-center justify-between gap-4 rounded-2xl py-3 pr-4 pl-6 outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#E0456B]"
+                className="group flex items-center justify-between gap-4 rounded-2xl py-3 pr-4 pl-6 outline-offset-4 focus-visible:outline-2 focus-visible:outline-rose"
             >
                 <span>
                     <span className="block font-serif text-[1.75rem] leading-tight italic">
                         {signedInAs ? 'Back to your shops' : 'Sign in to take a lease'}
                     </span>
-                    <span className="block text-sm text-[#3A2A25]/70">
+                    <span className="block text-sm text-ink/70">
                         {signedInAs ? `Signed in as ${signedInAs}` : 'With your work Google account'}
                     </span>
                 </span>
@@ -130,8 +134,8 @@ function Notice({ signedInAs }: { signedInAs?: string }) {
 
 function Clause({ name, children }: { name: string; children: ReactNode }) {
     return (
-        <div className="flex gap-4 border-t border-[#3A2A25]/10 py-2.5">
-            <dt className="w-20 shrink-0 text-[#3A2A25]/60">{name}</dt>
+        <div className="flex gap-4 border-t border-ink/10 py-2.5">
+            <dt className="w-20 shrink-0 text-ink/60">{name}</dt>
             <dd className="min-w-0">{children}</dd>
         </div>
     );
@@ -154,7 +158,7 @@ function Seal() {
             <defs>
                 <radialGradient id="wax" cx="36%" cy="30%" r="80%">
                     <stop offset="0" stopColor="#F4829E" />
-                    <stop offset="0.45" stopColor="#E0456B" />
+                    <stop offset="0.45" stopColor="var(--color-rose)" />
                     <stop offset="1" stopColor="#A82A4C" />
                 </radialGradient>
             </defs>
@@ -178,10 +182,10 @@ function Dusk({ gone }: { gone: boolean }) {
     return (
         <div
             aria-hidden
-            className={`absolute inset-0 bg-[linear-gradient(#1B1530,#2E2148_38%,#6B2F55_56%,#C2546A_62%,#1B1530_62.5%)] transition-opacity duration-[2500ms] ${gone ? 'opacity-0' : ''}`}
+            className={`absolute inset-0 bg-[linear-gradient(var(--color-night),#2E2148_38%,#6B2F55_56%,#C2546A_62%,var(--color-night)_62.5%)] transition-opacity duration-[2500ms] ${gone ? 'opacity-0' : ''}`}
         >
             <div className="absolute inset-x-[-60%] top-[62%] bottom-[-40%] [perspective:38rem]">
-                <div className="size-full origin-top [transform:rotateX(74deg)] [mask-image:linear-gradient(transparent,black_30%)] bg-[radial-gradient(circle,#F2B33D_0,transparent_1.6px),radial-gradient(circle,#E05AA8_0,transparent_1.4px),radial-gradient(circle,#8E7CFF_0,transparent_1.4px),linear-gradient(rgba(255,246,233,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(255,246,233,0.07)_1px,transparent_1px)] bg-[size:22px_22px,58px_46px,74px_62px,66px_66px,66px_66px]" />
+                <div className="size-full origin-top [transform:rotateX(74deg)] [mask-image:linear-gradient(transparent,black_30%)] bg-[radial-gradient(circle,var(--color-gold)_0,transparent_1.6px),radial-gradient(circle,#E05AA8_0,transparent_1.4px),radial-gradient(circle,#8E7CFF_0,transparent_1.4px),linear-gradient(rgba(255,246,233,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(255,246,233,0.07)_1px,transparent_1px)] bg-[size:22px_22px,58px_46px,74px_62px,66px_66px,66px_66px]" />
             </div>
         </div>
     );

@@ -13,6 +13,26 @@
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
 
+/* The game's palette. `static` keeps every one in the stylesheet, for the charts that ask for them by `var()`. */
+@theme static {
+    --color-ink: #3a2a25;
+    --color-paper: #fff6e9;
+    --color-rose: #e0456b;
+    --color-rose-deep: #c93a5e;
+    --color-gold: #f2b33d;
+    --color-alarm: #b3261e;
+    --color-night: #1b1530;
+    --color-leaf: #2e7d4f;
+    --color-lilac: #e6ddf3;
+}
+
+@theme {
+    --shadow-panel: 0 18px 60px rgba(27, 21, 48, 0.65);
+    --shadow-notice: 0 6px 30px rgba(27, 21, 48, 0.6);
+    --shadow-float: 0 4px 24px rgba(27, 21, 48, 0.5);
+    --drop-shadow-lettering: 0 1px 8px rgba(27, 21, 48, 0.8);
+}
+
 @theme {
     --animate-rise: rise 1.1s cubic-bezier(0.16, 1, 0.3, 1) both;
     --animate-post: post 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;

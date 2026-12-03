@@ -1,8 +1,9 @@
 import { Link } from '@inertiajs/react';
-import type { ReactNode } from 'react';
 
-import CityLayout, { Panel } from '../../layouts/CityLayout';
-import { type Terms, dough, effectiveRent, words } from '../../support/terms';
+import { TONES } from '../../components/Figures';
+import Panel from '../../components/Panel';
+import { plainDate } from '../../support/dates';
+import { LEASE_CAP, type Terms, dough, effectiveRent, signed, toneOf, words } from '../../support/terms';
 
 interface Lease {
     id: number;
@@ -40,9 +41,9 @@ export default function Show({ leases, shops, ledger, nets }: Props) {
     const held = leases.filter((lease) => lease.status === 'active');
 
     return (
-        <Panel kicker={`${held.length} of 5 leases`} title="Your portfolio">
+        <Panel kicker={`${held.length} of ${LEASE_CAP} leases`} title="Your portfolio">
             {held.length === 0 && (
-                <p className="text-sm text-[#3A2A25]/75">
+                <p className="text-sm text-ink/75">
                     You hold no leases yet. Zoom into the city, pick a pin and see what its landlord is asking.
                 </p>
             )}
@@ -52,7 +53,7 @@ export default function Show({ leases, shops, ledger, nets }: Props) {
                         <Link
                             href={`/city/parcels/${lease.parcel.id}`}
                             preserveState
-                            className={`block rounded-xl bg-[#3A2A25]/5 p-4 hover:bg-[#3A2A25]/10 ${lease.status === 'ended' ? 'opacity-55' : ''}`}
+                            className={`block rounded-xl bg-ink/5 p-4 hover:bg-ink/10 ${lease.status === 'ended' ? 'opacity-55' : ''}`}
                         >
                             <div className="flex items-baseline justify-between">
                                 <span className="font-serif text-lg italic">
@@ -62,11 +63,9 @@ export default function Show({ leases, shops, ledger, nets }: Props) {
                                     {dough(effectiveRent(lease.terms))} / day
                                 </span>
                             </div>
-                            <p className="text-xs text-[#3A2A25]/60">
+                            <p className="text-xs text-ink/60">
                                 {words(lease.parcel.tier)} ·{' '}
-                                {lease.status === 'ended'
-                                    ? 'ended'
-                                    : `until ${new Date(lease.ends_at).toLocaleDateString()}`}
+                                {lease.status === 'ended' ? 'ended' : `until ${plainDate(lease.ends_at)}`}
                                 {lease.status === 'active' &&
                                     (shopOf(lease)
                                         ? ` · ${shopOf(lease)!.visits.toLocaleString()} customers to bank`
@@ -80,23 +79,20 @@ export default function Show({ leases, shops, ledger, nets }: Props) {
 
             {ledger.length > 0 && (
                 <>
-                    <h3 className="mt-8 px-4 font-serif text-xl italic">Ledger</h3>
-                    <div className="mt-2 rounded-xl bg-[#3A2A25]/5 px-4 py-2">
+                    <h3 className="mt-8 font-serif text-xl italic">Ledger</h3>
+                    <div className="mt-2 rounded-xl bg-ink/5 px-4 py-2">
                         <table className="w-full text-sm">
                             <tbody>
                                 {ledger.map((entry) => (
-                                    <tr key={entry.id} className="border-b border-[#3A2A25]/10 last:border-b-0">
+                                    <tr key={entry.id} className="border-b border-ink/10 last:border-b-0">
                                         <td className="py-1.5">{words(entry.reason)}</td>
-                                        <td className="py-1.5 text-xs text-[#3A2A25]/60">
-                                            {new Date(entry.created_at).toLocaleDateString()}
-                                        </td>
+                                        <td className="py-1.5 text-xs text-ink/60">{plainDate(entry.created_at)}</td>
                                         <td
-                                            className={`py-1.5 text-right font-mono tabular-nums ${entry.amount < 0 ? 'text-[#B3261E]' : 'text-[#2E7D4F]'}`}
+                                            className={`py-1.5 text-right font-mono tabular-nums ${TONES[toneOf(entry.amount)]}`}
                                         >
-                                            {entry.amount < 0 ? '−' : '+'}
-                                            {dough(Math.abs(entry.amount))}
+                                            {signed(entry.amount)}
                                         </td>
-                                        <td className="py-1.5 text-right font-mono text-[#3A2A25]/60 tabular-nums">
+                                        <td className="py-1.5 text-right font-mono text-ink/60 tabular-nums">
                                             {dough(entry.balance)}
                                         </td>
                                     </tr>
@@ -118,7 +114,7 @@ function Fortnight({ nets }: { nets: number[] }) {
     return (
         <div className="mt-2 flex items-center justify-between gap-4">
             <svg viewBox="0 0 140 28" className="h-7 w-36" role="img" aria-label="What each of the last 14 days left">
-                <line x1={0} x2={140} y1={14} y2={14} stroke="#3A2A25" strokeOpacity={0.25} />
+                <line x1={0} x2={140} y1={14} y2={14} className="stroke-ink" strokeOpacity={0.25} />
                 {nets.map((net, day) => {
                     const tall = (Math.abs(net) / most) * 13;
                     return (
@@ -129,17 +125,12 @@ function Fortnight({ nets }: { nets: number[] }) {
                             width={7}
                             height={tall}
                             rx={1.5}
-                            fill={net < 0 ? '#B3261E' : '#2E7D4F'}
+                            className={net < 0 ? 'fill-alarm' : 'fill-leaf'}
                         />
                     );
                 })}
             </svg>
-            <span className={`font-mono text-xs tabular-nums ${week < 0 ? 'text-[#B3261E]' : 'text-[#2E7D4F]'}`}>
-                {week < 0 ? '−' : '+'}
-                {dough(Math.abs(week))} this week
-            </span>
+            <span className={`font-mono text-xs tabular-nums ${TONES[toneOf(week)]}`}>{signed(week)} this week</span>
         </div>
     );
 }
-
-Show.layout = (page: ReactNode) => <CityLayout>{page}</CityLayout>;

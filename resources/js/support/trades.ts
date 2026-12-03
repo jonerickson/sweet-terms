@@ -12,3 +12,21 @@ export const TRADE_COLOURS: Record<Trade, string> = {
 };
 
 export const errandFor = (trade: string): number => TRADES.indexOf(trade as Trade) + 1;
+
+/** When each trade is busiest: `peak` on the choice of what to sell, `busy` as the guide tells it. */
+export const TRADE_HOURS: Record<Trade, { peak: string; busy: string }> = {
+    bakery: { peak: 'Mornings', busy: 'Mornings.' },
+    lunch_counter: { peak: 'Midday', busy: 'Midday.' },
+    boutique: { peak: 'Afternoons', busy: 'Afternoons and evenings.' },
+    night_spot: { peak: 'After dark', busy: 'After dark.' },
+    corner_grocer: { peak: 'All day, gently', busy: 'Steady all day, never busy.' },
+};
+
+/** How a shop may be priced, and what each does to its custom. */
+export const PRICES = [
+    ['bargain', 'Bargain', 'Everyone comes; each spends little'],
+    ['everyday', 'Everyday', 'The middle of the road'],
+    ['fancy', 'Fancy', 'Few can afford it; those who can spend well'],
+] as const;
+
+export const colourOf = (trade: string): string => TRADE_COLOURS[trade as Trade];

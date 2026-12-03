@@ -64,14 +64,14 @@ export default function RustMetrics({ aside }: { aside: boolean }) {
     return (
         <aside
             aria-label="The simulation's own figures"
-            className={`absolute rounded-2xl bg-[#1B1530]/92 px-6 py-5 text-[#FFF6E9] shadow-[0_18px_60px_rgba(27,21,48,0.65)] ${
+            className={`absolute rounded-2xl bg-night/92 px-6 py-5 text-paper shadow-panel ${
                 aside
                     ? 'top-24 left-6 w-[min(25rem,calc(100vw-3rem))]'
                     : 'top-28 left-1/2 w-[min(60rem,calc(100vw-3rem))] -translate-x-1/2'
             }`}
         >
             <h2 className="font-serif text-2xl italic">One thread of Rust runs this whole city</h2>
-            <p className="mt-1.5 max-w-[72ch] text-sm leading-snug text-[#FFF6E9]/75">
+            <p className="mt-1.5 max-w-[72ch] text-sm leading-snug text-paper/75">
                 Every light in the streets is an agent with an errand of its own, routed across the street graph. One
                 thread steps all of them at 10 Hz and sends each browser only who set off; the same step function runs
                 on your GPU to draw the rest.
@@ -115,14 +115,14 @@ export default function RustMetrics({ aside }: { aside: boolean }) {
                         </Figure>
                     </dl>
                     {!sim.optimised && (
-                        <p className="mt-4 text-xs text-[#F2B33D]">
+                        <p className="mt-4 text-xs text-gold">
                             This simulation is an unoptimised debug build, so it is slower than it should be. Start it
                             with <code className="font-mono">npm run dev:fast</code> for its real figures.
                         </p>
                     )}
                 </>
             ) : (
-                <p className="mt-3 text-sm text-[#FFF6E9]/75">
+                <p className="mt-3 text-sm text-paper/75">
                     {metrics
                         ? 'The simulation is not running, so there is nothing to measure.'
                         : 'Asking the simulation…'}
@@ -135,9 +135,9 @@ export default function RustMetrics({ aside }: { aside: boolean }) {
 function Figure({ value, gold, children }: { value: string; gold?: boolean; children: ReactNode }) {
     return (
         <div className="flex flex-col-reverse justify-end">
-            <dt className="mt-1 text-xs leading-snug text-[#FFF6E9]/70">{children}</dt>
+            <dt className="mt-1 text-xs leading-snug text-paper/70">{children}</dt>
             <dd
-                className={`font-serif text-4xl leading-none whitespace-nowrap italic tabular-nums ${gold ? 'text-[#F2B33D]' : ''}`}
+                className={`font-serif text-4xl leading-none whitespace-nowrap italic tabular-nums ${gold ? 'text-gold' : ''}`}
             >
                 {value}
             </dd>
@@ -150,7 +150,8 @@ function Trace({ steps }: { steps: number[] }) {
     if (steps.length < 2) {
         return null;
     }
-    const ceiling = Math.max(...steps) * 1.25;
+    // A run of ticks too quick to measure would otherwise be divided by nothing.
+    const ceiling = Math.max(...steps) * 1.25 || 1;
     const points = steps
         .map((step, at) => `${HISTORY - steps.length + at},${(20 - (step / ceiling) * 20).toFixed(2)}`)
         .join(' ');
@@ -160,7 +161,7 @@ function Trace({ steps }: { steps: number[] }) {
             <polyline
                 points={points}
                 fill="none"
-                stroke="#F2B33D"
+                className="stroke-gold"
                 strokeWidth="1.5"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"

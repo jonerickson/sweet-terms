@@ -1,6 +1,21 @@
 import type { ReactNode } from 'react';
 
-import CityLayout, { Panel } from '../../layouts/CityLayout';
+import Panel from '../../components/Panel';
+import { LANDLORDS, LANDLORD_KEYS } from '../../support/landlords';
+import {
+    DEPOSIT_DAYS,
+    FIXED_RISE_PERCENT,
+    LEASE_CAP,
+    SECOND_BATCH,
+    STOCK_PERCENT,
+    ROUNDS,
+    capitalised,
+    dough,
+    share,
+    spelled,
+    words,
+} from '../../support/terms';
+import { TRADES, TRADE_HOURS } from '../../support/trades';
 
 export default function Show() {
     return (
@@ -13,7 +28,10 @@ export default function Show() {
             <Part title="A turn, start to finish">
                 <ol className="list-decimal space-y-1.5 pl-5">
                     <li>Zoom into the city. Every pin is a parcel to let, with its going rent.</li>
-                    <li>Pick one and read its landlord. Make up to three offers, or sign what is on the table.</li>
+                    <li>
+                        Pick one and read its landlord. Make up to {spelled(ROUNDS)} offers, or sign what is on the
+                        table.
+                    </li>
                     <li>Fit out a shop: choose what it sells and how it is priced.</li>
                     <li>
                         Come back tomorrow. Rent goes out and takings come in once a day; your portfolio keeps the
@@ -30,7 +48,7 @@ export default function Show() {
                     <Term name="Rent">
                         Per day. Watch the effective rent: it is the one number that compares offers.
                     </Term>
-                    <Term name="Rises">Fixed 3% a year, or with the city’s rents.</Term>
+                    <Term name="Rises">Fixed {FIXED_RISE_PERCENT}% a year, or with the city’s rents.</Term>
                     <Term name="Free rent">Days at the start with nothing to pay.</Term>
                     <Term name="Fit-out">Dough the landlord hands you on signing.</Term>
                     <Term name="Renewal">
@@ -43,12 +61,11 @@ export default function Show() {
 
             <Part title="The landlords">
                 <dl className="space-y-1.5">
-                    <Term name="Nana Dolce">Loves a long lease and gives ground fast. Ask her for a fit-out.</Term>
-                    <Term name="Barb Granite">
-                        Never below market and hates giveaways. Offer under three quarters of the going rent and she
-                        hangs up for a day.
-                    </Term>
-                    <Term name="Skip Fairweather">Goes lowest of all, on short terms with no renewal. Moody.</Term>
+                    {LANDLORD_KEYS.map((landlord) => (
+                        <Term key={landlord} name={LANDLORDS[landlord].name}>
+                            {LANDLORDS[landlord].advice}
+                        </Term>
+                    ))}
                 </dl>
             </Part>
 
@@ -64,16 +81,16 @@ export default function Show() {
                     walking. Open a parcel and only the lights bound for it stay lit.
                 </p>
                 <dl className="mt-2 space-y-1.5">
-                    <Term name="Bakery">Mornings.</Term>
-                    <Term name="Lunch counter">Midday.</Term>
-                    <Term name="Boutique">Afternoons and evenings.</Term>
-                    <Term name="Night spot">After dark.</Term>
-                    <Term name="Corner grocer">Steady all day, never busy.</Term>
+                    {TRADES.map((trade) => (
+                        <Term key={trade} name={words(trade)}>
+                            {TRADE_HOURS[trade].busy}
+                        </Term>
+                    ))}
                 </dl>
                 <p className="mt-2">
                     Bargain prices bring everyone in for a little each; fancy prices turn most away and take more from
-                    the rest. A quarter of takings goes on stock. Staff are paid for every part of the day you open,
-                    busy or not, so shut for the hours nobody wants what you sell.
+                    the rest. {capitalised(share(STOCK_PERCENT))} of takings goes on stock. Staff are paid for every
+                    part of the day you open, busy or not, so shut for the hours nobody wants what you sell.
                 </p>
                 <p className="mt-2">
                     A customer is worth the same wherever they shop. A market square earns more only because about five
@@ -99,8 +116,8 @@ export default function Show() {
             <Part title="Going under">
                 <p>
                     Close two days running below zero and the bank steps in. You keep your busiest shop, hand back every
-                    other lease with its deposit, and start again with Ð6,000. It shows on the ladder as a second batch,
-                    and nothing else is lost.
+                    other lease with its deposit, and start again with {dough(SECOND_BATCH)}. It shows on the ladder as
+                    a second batch, and nothing else is lost.
                 </p>
             </Part>
 
@@ -115,19 +132,18 @@ export default function Show() {
             </Part>
 
             <Part title="Rules of the house">
-                Five leases at most. The deposit is two days’ rent and comes back when the lease ends. The city keeps
-                real time, and its light follows your own clock. Offices, warehouses and yards open in a later season.
+                {capitalised(spelled(LEASE_CAP))} leases at most. The deposit is {spelled(DEPOSIT_DAYS)} days’ rent and
+                comes back when the lease ends. The city keeps real time, and its light follows your own clock. Offices,
+                warehouses and yards open in a later season.
             </Part>
         </Panel>
     );
 }
 
-Show.layout = (page: ReactNode) => <CityLayout>{page}</CityLayout>;
-
 function Part({ title, children }: { title: string; children: ReactNode }) {
     return (
-        <section className="mb-6 text-sm text-[#3A2A25]/85">
-            <h3 className="mb-1.5 font-serif text-xl text-[#3A2A25] italic">{title}</h3>
+        <section className="mb-6 text-sm text-ink/85">
+            <h3 className="mb-1.5 font-serif text-xl text-ink italic">{title}</h3>
             {children}
         </section>
     );
@@ -136,7 +152,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 function Term({ name, children }: { name: string; children: ReactNode }) {
     return (
         <div>
-            <dt className="inline font-medium text-[#3A2A25]">{name}. </dt>
+            <dt className="inline font-medium text-ink">{name}. </dt>
             <dd className="inline">{children}</dd>
         </div>
     );
