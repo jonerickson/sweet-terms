@@ -6,7 +6,10 @@ use laravel::validation::invalid;
 use crate::actions::leasing;
 use crate::http::handlers::parcels;
 use crate::models::{NegotiationStatus, Parcel, User};
-use crate::support::negotiation::{Escalation, MAX_ALLOWANCE_DAYS, Terms};
+use crate::support::negotiation::{Escalation, MAX_ALLOWANCE_DAYS, MAX_FREE_DAYS, MAX_YEARS, Terms};
+
+// The rules below take only literals; this keeps them honest.
+const _: () = assert!(MAX_YEARS == 5 && MAX_FREE_DAYS == 10);
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -45,7 +48,7 @@ pub async fn store(user: Authenticated<User>, parcel: Parcel, Valid(offer): Vali
         }
         Ok(talks) if talks.countered == terms => inertia::flash("notice", "Deal. Sign whenever you are ready.")?,
         Ok(_) => {}
-        Err(refusal) => invalid!(rent => refusal.message()),
+        Err(refusal) => parcels::refuse("rent", refusal)?,
     }
 
     Ok(redirect!(parcels::show, &parcel))

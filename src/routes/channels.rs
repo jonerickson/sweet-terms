@@ -1,5 +1,4 @@
 use laravel::broadcast::Channels;
 
-pub fn routes(channel: &mut Channels) {
-    channel.private("example-channel", async || true);
-}
+/// The city reaches browsers over its own socket (`/api/world/socket`), so there are none yet.
+pub fn routes(_: &mut Channels) {}

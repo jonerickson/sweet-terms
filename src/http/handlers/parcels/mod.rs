@@ -7,8 +7,10 @@ pub mod survey;
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 
-use crate::actions::{figures, leasing, shops};
-use crate::http::handlers::city::{self, Holding};
+use laravel::validation::invalid;
+
+use crate::actions::{Refusal, figures, leasing, shops};
+use crate::http::handlers::city::Holding;
 use crate::models::{Parcel, Shop, User};
 use crate::support::negotiation::{MAX_ALLOWANCE_DAYS, MAX_FREE_DAYS, MAX_YEARS, ROUNDS};
 
@@ -28,7 +30,7 @@ pub async fn show(user: Authenticated<User>, parcel: Parcel) -> laravel::Result<
         _ => None,
     };
     let books = match &lease {
-        Some(lease) if holding == Holding::Mine => Some(figures::books(lease, &parcel, shop.as_ref()).await?),
+        Some(lease) if holding == Holding::Mine => Some(figures::trade_books(lease, &parcel, shop.as_ref()).await?),
         _ => None,
     };
     let prospect = match holding {
@@ -41,7 +43,6 @@ pub async fn show(user: Authenticated<User>, parcel: Parcel) -> laravel::Result<
     Ok(inertia::render(
         "City/Parcel",
         props! {
-            pins => city::pins(&user).await?,
             parcel => &parcel,
             holding,
             books,
@@ -68,4 +69,13 @@ pub async fn show(user: Authenticated<User>, parcel: Parcel) -> laravel::Result<
             },
         },
     ))
+}
+
+/// Turn down what a player asked for. Somebody else's parcel is forbidden outright; anything
+/// else goes back to the form as an error on `field`.
+pub(crate) fn refuse(field: &str, refusal: Refusal) -> laravel::Result<()> {
+    if refusal == Refusal::NotYours {
+        return Err(laravel::abort(403));
+    }
+    invalid!(field.to_string() => refusal.message());
 }

@@ -31,6 +31,18 @@ pub struct User {
     pub updated_at: Timestamp,
 }
 
+impl User {
+    /// A player's row, held for the rest of the transaction: every movement of Dough starts here,
+    /// so that two of them cannot work from the same balance.
+    pub async fn locked(id: i64) -> laravel::Result<Self> {
+        Self::query()
+            .filter(Self::id.eq(id))
+            .lock_for_update()
+            .first_or_fail()
+            .await
+    }
+}
+
 #[factory(User)]
 pub struct UserFactory;
 

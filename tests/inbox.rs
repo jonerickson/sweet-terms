@@ -1,6 +1,7 @@
 use app::actions::{leasing, notes, shops};
 use app::models::{Concept, Parcel, Price, User};
-use app::support::negotiation::{Escalation, Terms};
+use app::support::negotiation::Terms;
+use app::testing::terms;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -10,11 +11,8 @@ async fn the_inbox_lists_what_needs_a_player_and_when(app: Application) -> larav
     let (optioned, empty) = (Parcel::factory().create().await?, Parcel::factory().create().await?);
     let terms = Terms {
         years: 1,
-        rent: 1_000,
-        escalation: Escalation::Fixed,
-        free_days: 0,
-        allowance: 0,
         renewal: true,
+        ..terms(1_000)
     };
     leasing::offer(&user, &optioned, terms).await?.unwrap();
     leasing::sign(&user, &optioned).await?.unwrap();

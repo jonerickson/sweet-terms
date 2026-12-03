@@ -1,12 +1,16 @@
+//! Shops: opening and shutting them, what their customers are worth, and the list the simulation
+//! trades from.
+
+use std::collections::{HashMap, HashSet};
+
 use city_sim::rng::mix;
 use city_sim::shops as sim;
 use laravel::db::{self, col, values};
 use laravel::model::{create, update};
 
-use crate::actions::figures;
-use crate::actions::leasing::{self, Refusal};
+use crate::actions::{Refusal, figures, leasing};
 use crate::config::sim::Sim;
-use crate::models::{Concept, Kind, Lease, LeaseStatus, Parcel, Price, Reason, Shop, User};
+use crate::models::{Concept, Kind, Lease, LedgerEntry, Parcel, Price, Reason, Shop, User};
 
 const INDEPENDENT_SALT: u32 = 0x494E_4450;
 /// Of the parcels nobody leases, this share are traded from by independents: shopkeepers who
@@ -25,9 +29,17 @@ const SPEND_SET_FOR_CITIZENS: i64 = 100_000;
 /// What a number of customers were worth to a shop. Where the shop is does not come into it:
 /// a better address earns more only by the customers who actually pass.
 pub fn takings(visits: i64, price: Price) -> i64 {
+    let (dough, customers) = rate(price);
+    visits * dough / customers
+}
+
+/// What customers spend at a price, as so much Dough for so many of them.
+fn rate(price: Price) -> (i64, i64) {
     let citizens = i64::from(laravel::config().section::<Sim>().agents()).max(1);
-    visits * price.spend() * DOUGH_PER_THOUSAND_CUSTOMERS * SPEND_SET_FOR_CITIZENS
-        / (Price::Everyday.spend() * 1_000 * citizens)
+    (
+        price.spend() * DOUGH_PER_THOUSAND_CUSTOMERS * SPEND_SET_FOR_CITIZENS,
+        Price::Everyday.spend() * 1_000 * citizens,
+    )
 }
 
 /// Fit out a leased parcel and open its doors.
@@ -38,12 +50,8 @@ pub async fn open(
     price: Price,
 ) -> laravel::Result<Result<Shop, Refusal>> {
     db::transaction(async |_| {
-        let mut user = User::query()
-            .filter(User::id.eq(user.id))
-            .lock_for_update()
-            .first_or_fail()
-            .await?;
-        let Some(lease) = leasing::tenant(parcel).await?.filter(|lease| lease.user_id == user.id) else {
+        let mut user = User::locked(user.id).await?;
+        let Some(lease) = leasing::held_by(&user, parcel).await? else {
             return Ok(Err(Refusal::NotYours));
         };
         if !parcel.kind.has_a_counter() {
@@ -57,7 +65,7 @@ pub async fn open(
             return Ok(Err(Refusal::CannotAffordFitOut));
         }
 
-        leasing::post(&mut user, &lease, Reason::FitOut, -fit_out).await?;
+        LedgerEntry::post(&mut user, Some(lease.id), Reason::FitOut, -fit_out).await?;
         let shop = create!(Shop {
             user_id: user.id,
             lease_id: lease.id,
@@ -77,16 +85,14 @@ pub async fn open(
 /// Shut a shop for good, banking what it took first. The fit-out is not refunded.
 pub async fn close(user: &User, parcel: &Parcel) -> laravel::Result<Result<(), Refusal>> {
     db::transaction(async |_| {
-        let mut user = User::query()
-            .filter(User::id.eq(user.id))
-            .lock_for_update()
-            .first_or_fail()
-            .await?;
-        let Some(lease) = leasing::tenant(parcel).await?.filter(|lease| lease.user_id == user.id) else {
+        let mut user = User::locked(user.id).await?;
+        let Some(lease) = leasing::held_by(&user, parcel).await? else {
             return Ok(Err(Refusal::NotYours));
         };
-        leasing::bank_takings(&mut user, &lease).await?;
-        Shop::query().filter(Shop::lease_id.eq(lease.id)).delete().await?;
+        if let Some(mut shop) = of(&lease).await? {
+            bank_takings(&mut user, &mut shop).await?;
+            shop.delete().await?;
+        }
 
         Ok(Ok(()))
     })
@@ -94,8 +100,46 @@ pub async fn close(user: &User, parcel: &Parcel) -> laravel::Result<Result<(), R
 }
 
 /// Move the price dial and set the hours. It costs nothing, and the city notices within seconds.
-pub async fn retune(shop: &mut Shop, price: Price, hours: i32) -> laravel::Result<()> {
-    update!(shop { price, hours }).await?;
+/// What the shop has taken so far is banked first, at the price it was taken at.
+pub async fn retune(user: &User, parcel: &Parcel, price: Price, hours: i32) -> laravel::Result<Result<(), Refusal>> {
+    db::transaction(async |_| {
+        let mut user = User::locked(user.id).await?;
+        let Some(lease) = leasing::held_by(&user, parcel).await? else {
+            return Ok(Err(Refusal::NotYours));
+        };
+        let Some(mut shop) = of(&lease).await? else {
+            return Ok(Err(Refusal::NoShop));
+        };
+        bank_takings(&mut user, &mut shop).await?;
+        update!(shop { price, hours }).await?;
+
+        Ok(Ok(()))
+    })
+    .await
+}
+
+/// A lease's shop, held for the rest of the transaction.
+pub(crate) async fn of(lease: &Lease) -> laravel::Result<Option<Shop>> {
+    Shop::query()
+        .filter(Shop::lease_id.eq(lease.id))
+        .lock_for_update()
+        .first()
+        .await
+}
+
+/// Turn the customers a shop has served since it was last settled into Dough.
+pub(crate) async fn bank_takings(user: &mut User, shop: &mut Shop) -> laravel::Result<()> {
+    let served = shop.visits;
+    if served == 0 {
+        return Ok(());
+    }
+
+    let gross = takings(served, shop.price);
+    update!(shop { visits -= served }).await?;
+    if gross > 0 {
+        LedgerEntry::post(user, Some(shop.lease_id), Reason::Takings, gross).await?;
+        LedgerEntry::post(user, Some(shop.lease_id), Reason::Costs, -(gross * STOCK_PERCENT / 100)).await?;
+    }
 
     Ok(())
 }
@@ -104,19 +148,23 @@ pub async fn retune(shop: &mut Shop, price: Price, hours: i32) -> laravel::Resul
 /// some of the parcels nobody has leased.
 pub async fn trading(seed: u64) -> laravel::Result<Vec<sim::Shop>> {
     let parcels = Parcel::query().get().await?;
-    let shops = Shop::query().get().await?;
-    let leased: Vec<i64> = Lease::query()
-        .filter(Lease::status.eq(LeaseStatus::Active))
+    let shops: HashMap<i64, Shop> = Shop::query()
         .get()
         .await?
         .into_iter()
-        .map(|lease| lease.parcel_id)
+        .map(|shop| (shop.parcel_id, shop))
+        .collect();
+    let leased: HashSet<i64> = db::table("leases")
+        .filter(col("occupied_parcel_id").is_not_null())
+        .pluck("parcel_id")
+        .await?
+        .into_iter()
         .collect();
 
     Ok(parcels
         .into_iter()
         .filter_map(|parcel| {
-            let (concept, price, hours) = match shops.iter().find(|shop| shop.parcel_id == parcel.id) {
+            let (concept, price, hours) = match shops.get(&parcel.id) {
                 Some(shop) => (shop.concept.into(), shop.price.into(), shop.hours as u8),
                 None if leased.contains(&parcel.id) => return None,
                 None => {
@@ -149,27 +197,38 @@ pub fn independent(seed: u64, number: u32, kind: Kind) -> Option<(sim::Concept, 
 /// Record the customers the simulation counted through each parcel's door, in the shop's till
 /// and against the hour. Customers of independents, who keep no books, are dropped.
 pub async fn bank_visits(visits: &[(u16, u32)]) -> laravel::Result<()> {
-    let hour = figures::hour_now()?;
-    for shop in Shop::query().get().await? {
-        let counted = visits
-            .iter()
-            .find(|&&(parcel, _)| i64::from(parcel) == shop.parcel_number);
-        let Some(&(_, customers)) = counted else { continue };
-        let customers = i64::from(customers);
-        db::table("shops")
-            .filter(col("id").eq(shop.id))
-            .update(values! { visits: col("visits") + customers, served: col("served") + customers })
-            .await?;
-        figures::count_customers(shop.lease_id, hour, customers).await?;
+    let visits: HashMap<i64, i64> = visits
+        .iter()
+        .filter(|&&(_, customers)| customers > 0)
+        .map(|&(parcel, customers)| (i64::from(parcel), i64::from(customers)))
+        .collect();
+    if visits.is_empty() {
+        return Ok(());
     }
+    let hour = figures::hour_now()?;
+    let numbers: Vec<i64> = visits.keys().copied().collect();
 
-    Ok(())
+    // One transaction, so the till and the hour's count cannot come apart.
+    db::transaction(async |_| {
+        let shops = Shop::query().filter(Shop::parcel_number.is_in(&numbers)).get().await?;
+        let mut counted = Vec::with_capacity(shops.len());
+        for shop in shops {
+            let customers = visits[&shop.parcel_number];
+            db::table("shops")
+                .filter(col("id").eq(shop.id))
+                .update(values! { visits: col("visits") + customers, served: col("served") + customers })
+                .await?;
+            counted.push((shop.lease_id, customers));
+        }
+
+        figures::count_customers(hour, &counted).await
+    })
+    .await
 }
 
 /// How many customers a day it takes, at a price, to bring in a sum after paying for their stock.
 pub fn customers_to_clear(dough: i64, price: Price) -> i64 {
-    let citizens = i64::from(laravel::config().section::<Sim>().agents()).max(1);
     let gross = dough * 100 / (100 - STOCK_PERCENT);
-    let each_thousand = price.spend() * DOUGH_PER_THOUSAND_CUSTOMERS * SPEND_SET_FOR_CITIZENS;
-    (gross * Price::Everyday.spend() * 1_000 * citizens + each_thousand - 1) / each_thousand
+    let (dough, customers) = rate(price);
+    (gross * customers + dough - 1) / dough
 }

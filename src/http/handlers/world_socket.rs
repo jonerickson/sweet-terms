@@ -6,6 +6,11 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::realtime::{Joined, WorldFeed};
 
+/// A client sends nothing but small pings.
+const LARGEST_MESSAGE_BYTES: usize = 1024;
+/// A socket that cannot take a frame in this long is gone, whatever the connection says.
+const SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The keyframe a client holds, identifying where in the stream it needs to join.
 #[laravel::query]
 pub struct Join {
@@ -16,6 +21,8 @@ pub struct Join {
 pub async fn show(Query(join): Query<Join>, feed: Inject<WorldFeed>, upgrade: WebSocketUpgrade) -> Response {
     feed.listen();
     let feed = WorldFeed::clone(&feed);
+
+    let upgrade = upgrade.max_message_size(LARGEST_MESSAGE_BYTES);
 
     Response::new(upgrade.on_upgrade(move |socket| stream_world(socket, feed, join)))
 }
@@ -71,7 +78,10 @@ async fn stream_world(mut socket: WebSocket, feed: WorldFeed, join: Join) {
 }
 
 async fn send(socket: &mut WebSocket, frame: Bytes) -> Result<(), axum::Error> {
-    socket.send(Message::Binary(frame)).await
+    match tokio::time::timeout(SEND_WITHIN, socket.send(Message::Binary(frame))).await {
+        Ok(sent) => sent,
+        Err(elapsed) => Err(axum::Error::new(elapsed)),
+    }
 }
 
 fn epoch_of(frame: &[u8]) -> Option<u16> {

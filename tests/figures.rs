@@ -1,5 +1,6 @@
+use app::actions::Refusal;
 use app::actions::figures;
-use app::actions::leasing::{self, Refusal};
+use app::actions::leasing;
 use app::actions::shops;
 use app::config::sim::Sim;
 use app::models::{Concept, LedgerEntry, Parcel, Price, Reason, Shop, User};
@@ -7,9 +8,7 @@ use laravel::model::update;
 use laravel::testing::prelude::*;
 
 async fn a_grocer_and_its_keeper() -> laravel::Result<(User, Parcel)> {
-    let user = User::factory().create().await?;
-    let parcel = Parcel::factory().create().await?;
-    leasing::sign(&user, &parcel).await?.unwrap();
+    let (user, parcel) = app::testing::tenant().await?;
     shops::open(&user, &parcel, Concept::CornerGrocer, Price::Everyday)
         .await?
         .unwrap();
@@ -59,7 +58,7 @@ async fn a_tenant_reads_the_books_of_their_own_lease(app: Application) -> larave
         .equals("nets.0.1.13", 2_200 - 550 - 320 - rent);
 
     let shop = Shop::query().first_or_fail().await?;
-    let books = figures::books(&lease, &parcel, Some(&shop)).await?;
+    let books = figures::trade_books(&lease, &parcel, Some(&shop)).await?;
     let busy: Vec<_> = books.parts.iter().filter(|part| part.customers > 0).collect();
     assert_eq!(busy.len(), 1, "everyone came in the one hour");
     assert_eq!((busy[0].passers, busy[0].earns), (citizens * 4, 1_650));
@@ -85,7 +84,7 @@ async fn the_books_say_what_stands_out_and_no_more(app: Application) -> laravel:
 
     let lease = leasing::tenant(&parcel).await?.unwrap();
     let shop = Shop::query().first_or_fail().await?;
-    let books = figures::books(&lease, &parcel, Some(&shop)).await?;
+    let books = figures::trade_books(&lease, &parcel, Some(&shop)).await?;
     assert_eq!(books.findings.len(), 1);
     assert!(
         books.findings[0].ends_with("costs Ð80 a day to staff and brings in Ð0 after stock."),
@@ -93,7 +92,7 @@ async fn the_books_say_what_stands_out_and_no_more(app: Application) -> laravel:
         books.findings
     );
 
-    let empty = figures::books(&lease, &parcel, None).await?;
+    let empty = figures::trade_books(&lease, &parcel, None).await?;
     assert!(empty.findings[0].contains("has no shop"), "{:?}", empty.findings);
 
     Ok(())

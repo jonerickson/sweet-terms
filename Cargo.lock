@@ -2835,6 +2835,7 @@ dependencies = [
  "axum",
  "city-sim",
  "cpu-time",
+ "flate2",
  "laravel-rust",
  "memory-stats",
  "mimalloc",

@@ -4,31 +4,37 @@ use laravel::db;
 use laravel::model::update;
 
 use crate::actions::leasing;
-use crate::models::{Lease, LeaseStatus, Reason, Shop, User};
+use crate::models::{Lease, LeaseStatus, LedgerEntry, Reason, Shop, User};
 
-/// A player whose books close below zero this many days running is given a fresh start.
+/// A player whose books close below zero this many days running is given a fresh start: at the
+/// second close in the red, as it stands.
 pub const DAYS_OF_GRACE: i32 = 2;
 /// What a player is left holding after one.
 pub const SECOND_BATCH: i64 = 6_000;
 
-/// Settle every lease, then look at every player's balance. Returns how many the bank stepped in for.
+/// Settle every lease, then look at the balance of every player who is in the red or was at the
+/// last close. Returns how many the bank stepped in for. One player's close failing does not hold
+/// up the rest; the first failure is returned once they are all done.
 pub async fn close_the_day() -> laravel::Result<usize> {
-    leasing::collect_rent().await?;
+    let mut failure = leasing::collect_rent().await.err();
 
+    let players = User::query()
+        .filter(User::cash.lt(0) | User::days_in_the_red.gt(0))
+        .get()
+        .await?;
     let mut workouts = 0;
-    for user in User::query().get().await? {
-        workouts += usize::from(db::transaction(async |_| close(user.id).await).await?);
+    for player in players {
+        match db::transaction(async |_| close(player.id).await).await {
+            Ok(worked_out) => workouts += usize::from(worked_out),
+            Err(error) => failure = failure.or(Some(error)),
+        }
     }
 
-    Ok(workouts)
+    failure.map_or(Ok(workouts), Err)
 }
 
 async fn close(user: i64) -> laravel::Result<bool> {
-    let mut user = User::query()
-        .filter(User::id.eq(user))
-        .lock_for_update()
-        .first_or_fail()
-        .await?;
+    let mut user = User::locked(user).await?;
 
     if user.cash >= 0 {
         if user.days_in_the_red > 0 {
@@ -66,7 +72,7 @@ async fn work_out(user: &mut User) -> laravel::Result<()> {
     }
     if user.cash < SECOND_BATCH {
         let float = SECOND_BATCH - user.cash;
-        leasing::post_to(user, None, Reason::SecondBatch, float).await?;
+        LedgerEntry::post(user, None, Reason::SecondBatch, float).await?;
     }
     update!(user {
         days_in_the_red: 0,

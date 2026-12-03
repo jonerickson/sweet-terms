@@ -53,7 +53,7 @@ impl WorldFeed {
 
         let (oldest, _) = recent.front()?;
         let (newest, _) = recent.back()?;
-        if oldest.epoch != epoch || oldest.tick > after + 1 || newest.tick < after {
+        if oldest.epoch != epoch || oldest.tick > after.saturating_add(1) || newest.tick < after {
             return None;
         }
 
@@ -188,6 +188,7 @@ mod tests {
 
         assert!(feed.join(2, 5).is_none(), "frames 6 to 9 are gone");
         assert!(feed.join(2, 30).is_none(), "a keyframe from the future");
+        assert!(feed.join(2, u32::MAX).is_none(), "the last tick there could be");
         assert!(feed.join(1, 15).is_none(), "a keyframe from an earlier simulation");
         assert!(WorldFeed::new().join(2, 15).is_none(), "nothing received yet");
     }

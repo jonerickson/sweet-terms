@@ -48,3 +48,14 @@ async fn the_city_tables_are_compressed_for_browsers(app: Application) {
         .assert_ok()
         .assert_header("content-encoding", "gzip");
 }
+
+#[laravel::test]
+async fn a_browser_that_holds_a_city_table_is_not_sent_it_again(app: Application) {
+    let first = app.get("/api/world/city").await;
+    let tag = first.header("etag").expect("tables are fingerprinted").to_owned();
+
+    app.get("/api/world/city")
+        .header("if-none-match", tag)
+        .await
+        .assert_status(304);
+}

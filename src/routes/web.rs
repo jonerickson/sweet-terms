@@ -7,7 +7,6 @@ use crate::http::handlers::{
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
-    route.get("/spikes/{spike}", spikes::show);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", login::show);
@@ -23,13 +22,14 @@ pub fn routes(route: &mut Router) {
         route.post("/city/parcels/{parcel}/lease", parcels::lease::store);
         route.post("/city/parcels/{parcel}/shop", parcels::shop::store);
         route.put("/city/parcels/{parcel}/shop", parcels::shop::update);
-        route.get("/portfolio", portfolio::show);
         route.delete("/city/parcels/{parcel}/shop", parcels::shop::destroy);
         route.post("/city/parcels/{parcel}/renewal", parcels::renewal::store);
         route.post("/city/parcels/{parcel}/survey", parcels::survey::store);
+        route.get("/portfolio", portfolio::show);
         route.get("/guide", guide::show);
         route.get("/ladder", ladder::index);
         route.get("/inbox", inbox::index);
+        route.get("/spikes/{spike}", spikes::show);
         route.delete("/session", session::destroy);
     });
 

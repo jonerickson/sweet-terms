@@ -31,11 +31,16 @@ pub struct Pin {
 }
 
 #[laravel::auth::page(home)]
-pub async fn show(user: Authenticated<User>) -> laravel::Result<Page> {
-    Ok(inertia::render("City/Show", props! { pins => pins(&user).await? }))
+pub async fn show(_: Authenticated<User>) -> Page {
+    inertia::render("City/Show", props! {})
 }
 
-/// Every parcel in the city and who holds it, for the pins over the map.
+/// Flashed to the session by anything that changes who holds or trades from a parcel, so that
+/// the player who did it sees their pins change at once.
+pub const PINS_STALE: &str = "pins_stale";
+
+/// Every parcel in the city and who holds it, for the pins over the map. Shared with every
+/// page, and kept by the browser for a minute at a time.
 pub async fn pins(user: &User) -> laravel::Result<Vec<Pin>> {
     let seed = laravel::config().section::<Sim>().seed();
     let parcels = Parcel::query().order_by(Parcel::number.asc()).get().await?;

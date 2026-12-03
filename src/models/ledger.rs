@@ -1,7 +1,9 @@
-use laravel::model::model;
+use laravel::model::{create, model, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+
+use crate::models::User;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -35,4 +37,21 @@ pub struct LedgerEntry {
     pub balance: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl LedgerEntry {
+    /// Move Dough into or out of a player's purse and write it down.
+    pub async fn post(user: &mut User, lease_id: Option<i64>, reason: Reason, amount: i64) -> laravel::Result<()> {
+        update!(user { cash += amount }).await?;
+        create!(LedgerEntry {
+            user_id: user.id,
+            lease_id,
+            reason,
+            amount,
+            balance: user.cash,
+        })
+        .await?;
+
+        Ok(())
+    }
 }

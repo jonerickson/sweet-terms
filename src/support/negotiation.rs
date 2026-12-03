@@ -63,7 +63,7 @@ impl Terms {
     pub fn rent_on(&self, day: i64) -> i64 {
         let risen =
             self.rent as f64 * (1.0 + self.escalation.yearly_percent() / 100.0).powi((day / DAYS_PER_YEAR) as i32);
-        (risen / 5.0).round() as i64 * 5
+        to_the_nearest_five(risen)
     }
 
     /// Everything the tenant pays over the term, less what the landlord gives away, per day:
@@ -172,7 +172,8 @@ impl Landlord {
         let temper = self.temper();
         let market = market_rent as f64;
         let value = self.value(offer);
-        if value < temper.insult * market {
+        // Free rent for the whole term is worth nothing at any rent, so no counter could price it.
+        if value <= 0.0 || offer.free_days >= offer.days() || value < temper.insult * market {
             return Reply::Walk;
         }
 
@@ -214,19 +215,9 @@ fn to_the_nearest_five(dough: f64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::terms as plain;
 
     const LANDLORDS: [Landlord; 3] = [Landlord::NanaDolce, Landlord::BarbGranite, Landlord::SkipFairweather];
-
-    fn plain(rent: i64) -> Terms {
-        Terms {
-            years: 2,
-            rent,
-            escalation: Escalation::Fixed,
-            free_days: 0,
-            allowance: 0,
-            renewal: false,
-        }
-    }
 
     #[test]
     fn giveaways_lower_the_effective_rent() {

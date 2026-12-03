@@ -1,19 +1,10 @@
-use app::actions::leasing::{self, LEASE_CAP, Refusal};
+use app::actions::Refusal;
+use app::actions::leasing::{self, LEASE_CAP};
 use app::models::{Landlord, Lease, LeaseStatus, LedgerEntry, Negotiation, NegotiationStatus, Parcel, Reason, User};
-use app::support::negotiation::{Escalation, Terms};
+use app::support::negotiation::Terms;
+use app::testing::terms as offer;
 use laravel::model::update;
 use laravel::testing::prelude::*;
-
-fn offer(rent: i64) -> Terms {
-    Terms {
-        years: 2,
-        rent,
-        escalation: Escalation::Fixed,
-        free_days: 0,
-        allowance: 0,
-        renewal: false,
-    }
-}
 
 fn form(terms: &Terms) -> serde_json::Value {
     json!({
@@ -340,6 +331,62 @@ async fn an_option_lapses_on_the_last_day_and_only_the_tenant_holds_it(app: Appl
         .acting_as(&user)
         .await
         .assert_invalid(&["renewal"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_lease_ends_on_its_last_day_not_the_day_after(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let user = User::factory().create().await?;
+    let parcel = Parcel::factory().create().await?;
+    let year = Terms {
+        years: 1,
+        ..offer(1_000)
+    };
+    leasing::offer(&user, &parcel, year).await?.unwrap();
+    leasing::sign(&user, &parcel).await?.unwrap();
+
+    app.travel(year.days().days());
+    assert_eq!(leasing::collect_rent().await?, 7);
+    assert_eq!(Lease::query().first_or_fail().await?.status, LeaseStatus::Ended);
+
+    assert_eq!(leasing::collect_rent().await?, 0, "an ended lease owes nothing more");
+    assert_eq!(user.fresh().await?.unwrap().cash, 10_000 - 7_000);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn signing_a_parcel_ends_everyone_elses_talks_over_it(_app: Application) -> laravel::Result<()> {
+    let (winner, loser) = (User::factory().create().await?, User::factory().create().await?);
+    let parcel = Parcel::factory().create().await?;
+    leasing::offer(&loser, &parcel, offer(700)).await?.unwrap();
+
+    leasing::sign(&winner, &parcel).await?.unwrap();
+
+    assert_eq!(Negotiation::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn free_rent_for_the_whole_term_is_turned_down_flat(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut parcel = Parcel::factory().create().await?;
+    update!(parcel {
+        landlord: Landlord::SkipFairweather
+    })
+    .await?;
+    let nothing = Terms {
+        years: 1,
+        free_days: 7,
+        ..offer(1_000)
+    };
+
+    let talks = leasing::offer(&user, &parcel, nothing).await?.unwrap();
+
+    assert_eq!(talks.status, NegotiationStatus::Walked);
 
     Ok(())
 }

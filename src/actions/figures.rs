@@ -16,8 +16,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::leasing::{self, Refusal};
-use crate::actions::shops;
+use crate::actions::{Refusal, shops};
 use crate::config::sim::Sim;
 use crate::models::{Concept, Lease, LeaseStatus, LedgerEntry, Parcel, Reason, Shop, Survey, User};
 
@@ -46,11 +45,18 @@ const fn part_of(hour_of_day: i64) -> usize {
     daypart(hour_of_day as u32 * (TICKS_PER_DAY / 24))
 }
 
-/// Add to the customers a lease's shop served in an hour.
-pub async fn count_customers(lease_id: i64, hour: i64, customers: i64) -> laravel::Result<()> {
+/// Add to the customers each lease's shop served in an hour. `counted` pairs a lease with its count.
+pub async fn count_customers(hour: i64, counted: &[(i64, i64)]) -> laravel::Result<()> {
+    if counted.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<_> = counted
+        .iter()
+        .map(|&(lease_id, customers)| values! { lease_id: lease_id, hour: hour, customers: customers })
+        .collect();
     db::table("trade_hours")
         .upsert(
-            values! { lease_id: lease_id, hour: hour, customers: customers },
+            rows,
             ["lease_id", "hour"],
             values! { customers: col("trade_hours.customers") + db::excluded("customers") },
         )
@@ -173,9 +179,9 @@ pub struct Books {
     pub findings: Vec<String>,
 }
 
-pub async fn books(lease: &Lease, parcel: &Parcel, shop: Option<&Shop>) -> laravel::Result<Books> {
+pub async fn trade_books(lease: &Lease, parcel: &Parcel, shop: Option<&Shop>) -> laravel::Result<Books> {
     let now = hour_now()?;
-    let days = fortnight(lease, now).await?;
+    let days = fortnight(lease.id, now, &ledger_of(&[lease.id]).await?)?;
 
     let since = now - DAYS_AVERAGED * 24;
     let passers = passers_since(parcel.door, since, now).await?;
@@ -234,17 +240,38 @@ pub async fn books(lease: &Lease, parcel: &Parcel, shop: Option<&Shop>) -> larav
 /// oldest first, for a portfolio at a glance.
 pub async fn nets(leases: &[Lease]) -> laravel::Result<Vec<(i64, Vec<i64>)>> {
     let now = hour_now()?;
-    let mut nets = Vec::new();
-    for lease in leases.iter().filter(|lease| lease.status == LeaseStatus::Active) {
-        let days = fortnight(lease, now).await?;
-        nets.push((lease.id, days.into_iter().map(|day| day.net).collect()));
-    }
+    let running: Vec<i64> = leases
+        .iter()
+        .filter(|lease| lease.status == LeaseStatus::Active)
+        .map(|lease| lease.id)
+        .collect();
+    let entries = ledger_of(&running).await?;
 
-    Ok(nets)
+    running
+        .into_iter()
+        .map(|lease| {
+            Ok((
+                lease,
+                fortnight(lease, now, &entries)?
+                    .into_iter()
+                    .map(|day| day.net)
+                    .collect(),
+            ))
+        })
+        .collect()
+}
+
+/// The last fortnight of some leases' ledgers.
+async fn ledger_of(leases: &[i64]) -> laravel::Result<Vec<LedgerEntry>> {
+    let since = laravel::now().timestamp().minus(DAYS_OF_BOOKS.days());
+    LedgerEntry::query()
+        .filter(LedgerEntry::lease_id.is_in(leases) & LedgerEntry::created_at.gt(since))
+        .get()
+        .await
 }
 
 /// The last fortnight of a lease's ledger, a day at a time on the city's calendar, oldest first.
-async fn fortnight(lease: &Lease, now: i64) -> laravel::Result<Vec<Day>> {
+fn fortnight(lease: i64, now: i64, entries: &[LedgerEntry]) -> laravel::Result<Vec<Day>> {
     let today = now.div_euclid(24);
     let first = today - (DAYS_OF_BOOKS - 1);
     let mut days: Vec<Day> = (first..=today)
@@ -256,12 +283,7 @@ async fn fortnight(lease: &Lease, now: i64) -> laravel::Result<Vec<Day>> {
         })
         .collect();
 
-    let since = laravel::now().timestamp().minus(DAYS_OF_BOOKS.days());
-    let entries = LedgerEntry::query()
-        .filter(LedgerEntry::lease_id.eq(lease.id) & LedgerEntry::created_at.gt(since))
-        .get()
-        .await?;
-    for entry in entries {
+    for entry in entries.iter().filter(|entry| entry.lease_id == Some(lease)) {
         let day = laravel::config()
             .section::<Sim>()
             .hour_at(entry.created_at)?
@@ -418,7 +440,7 @@ pub async fn prospect(user: &User, parcel: &Parcel) -> laravel::Result<Prospect>
         rivals: rivals(parcel).await?,
         rent_against_typical: (parcel.market_rent - typical) * 100 / typical.max(1),
         predecessor: last.map(|lease| Predecessor {
-            days: lease.created_at.diff_in_days(&lease.updated_at),
+            days: lease.created_at.diff_in_days(&lease.charged_through),
             term: lease.terms.days(),
         }),
         count,
@@ -529,16 +551,12 @@ pub async fn commission(user: &User, parcel: &Parcel) -> laravel::Result<Result<
     }
 
     db::transaction(async |_| {
-        let mut user = User::query()
-            .filter(User::id.eq(user.id))
-            .lock_for_update()
-            .first_or_fail()
-            .await?;
+        let mut user = User::locked(user.id).await?;
         if user.cash < fee(parcel) {
             return Ok(Err(Refusal::CannotAffordSurvey));
         }
 
-        leasing::post_to(&mut user, None, Reason::Survey, -fee(parcel)).await?;
+        LedgerEntry::post(&mut user, None, Reason::Survey, -fee(parcel)).await?;
         Survey::query()
             .filter(Survey::user_id.eq(user.id) & Survey::parcel_id.eq(parcel.id))
             .delete()

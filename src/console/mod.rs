@@ -1,12 +1,11 @@
-mod inspire;
 mod parcels;
 mod sim;
+mod sim_bench;
 
 use laravel::schedule::{self, Schedule};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.command("inspire").hourly();
     schedule.call(collect_rent).hourly();
     schedule.call(close_the_day).daily();
 }

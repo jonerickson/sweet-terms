@@ -1,4 +1,5 @@
-use app::actions::leasing::{self, Refusal};
+use app::actions::Refusal;
+use app::actions::leasing;
 use app::actions::shops;
 use app::config::sim::Sim;
 use app::models::{Concept, Kind, LedgerEntry, Parcel, Price, Reason, Shop, User};
@@ -205,6 +206,39 @@ async fn a_shop_pays_staff_only_for_the_hours_it_keeps(app: Application) -> lara
         cash - 2 * 80 - rent,
         "evening and night"
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_the_price_banks_what_was_taken_at_the_old_one(app: Application) -> laravel::Result<()> {
+    let (user, parcel) = tenant_of_a_side_street_shopfront().await?;
+    shops::open(&user, &parcel, Concept::Bakery, Price::Everyday)
+        .await?
+        .unwrap();
+    let cash = user.fresh().await?.unwrap().cash;
+    let customers = i64::from(laravel::config().section::<Sim>().agents());
+    shops::bank_visits(&[(parcel.number as u16, customers as u32)]).await?;
+
+    app.put(format!("/city/parcels/{}/shop", parcel.id))
+        .acting_as(&user)
+        .json(json!({ "price": "fancy", "hours": 0b0001 }))
+        .await
+        .assert_redirect_to(format!("/city/parcels/{}", parcel.id));
+
+    assert_eq!(
+        user.fresh().await?.unwrap().cash,
+        cash + 2_200 - 550,
+        "everyday prices, not fancy ones"
+    );
+    assert_eq!(Shop::query().first_or_fail().await?.visits, 0);
+
+    let stranger = User::factory().create().await?;
+    app.put(format!("/city/parcels/{}/shop", parcel.id))
+        .acting_as(&stranger)
+        .json(json!({ "price": "bargain", "hours": 0b1111 }))
+        .await
+        .assert_forbidden();
 
     Ok(())
 }
