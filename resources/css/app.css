@@ -12,3 +12,31 @@
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
+
+@theme {
+    --animate-rise: rise 1.1s cubic-bezier(0.16, 1, 0.3, 1) both;
+    --animate-post: post 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+    --animate-stamp: stamp 0.45s cubic-bezier(0.3, 1.4, 0.5, 1) both;
+
+    @keyframes rise {
+        from {
+            opacity: 0;
+            transform: translateY(0.35em);
+        }
+    }
+
+    /* A notice being pinned up: it swings in from the other way and settles. */
+    @keyframes post {
+        from {
+            opacity: 0;
+            transform: translateY(2rem) rotate(5deg);
+        }
+    }
+
+    @keyframes stamp {
+        from {
+            opacity: 0;
+            transform: scale(1.9) rotate(-18deg);
+        }
+    }
+}
