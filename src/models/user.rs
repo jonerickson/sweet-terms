@@ -1,3 +1,4 @@
+use laravel::auth::social::Provider;
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
@@ -11,9 +12,21 @@ pub struct User {
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
     #[serde(skip)]
-    pub password: PasswordHash,
+    pub password: Option<PasswordHash>,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    pub provider: Option<Provider>,
+    #[serde(skip)]
+    pub provider_id: Option<String>,
+    /// Dough in hand. It goes below zero when rent falls due on an empty purse.
+    #[default]
+    pub cash: i64,
+    /// How many days running the books have closed below zero.
+    #[default]
+    pub days_in_the_red: i32,
+    /// How many times the bank has stepped in and started this player afresh.
+    #[default]
+    pub second_batches: i32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
