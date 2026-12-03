@@ -5,7 +5,7 @@
 //! and destination columns as `u16`, and last what each citizen is out to buy as `u8`: `Depart::errand`.
 
 use crate::mirror::Mirror;
-use crate::protocol::DecodeError;
+use crate::protocol::{DecodeError, Reader, put_u16s};
 use crate::world::{Agents, World};
 
 const MAGIC: &[u8; 4] = b"KEYF";
@@ -29,7 +29,7 @@ impl World {
         bytes.extend_from_slice(&agents.state);
         bytes.extend_from_slice(&agents.speed);
         for column in [&agents.edge, &agents.offset, &agents.dest] {
-            bytes.extend(column.iter().flat_map(|value| value.to_le_bytes()));
+            put_u16s(&mut bytes, column);
         }
         bytes.extend(agents.errand.iter().map(|&errand| self.market.errand_for(errand)));
         bytes
@@ -38,34 +38,27 @@ impl World {
 
 impl Mirror {
     pub fn from_keyframe(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let header = bytes.get(..HEADER_LEN).ok_or(DecodeError::Truncated)?;
-        if &header[..4] != MAGIC || header[4..6] != VERSION.to_le_bytes() {
+        let mut reader = Reader(bytes);
+        let mut header = Reader(reader.take(HEADER_LEN)?);
+        if header.take(4)? != MAGIC || header.u16()? != VERSION {
             return Err(DecodeError::Malformed);
         }
-        let tick = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
-        let population = u32::from_le_bytes([header[12], header[13], header[14], header[15]]) as usize;
+        header.take(2)?;
+        let tick = header.u32()?;
+        let population = header.u32()? as usize;
 
-        let body = bytes
-            .get(HEADER_LEN..HEADER_LEN + population * BYTES_PER_AGENT)
-            .ok_or(DecodeError::Truncated)?;
-        let (state, body) = body.split_at(population);
-        let (speed, body) = body.split_at(population);
-        let wide = |column: usize| -> Vec<u16> {
-            body[column * population * 2..(column + 1) * population * 2]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_le_bytes(*pair))
-                .collect()
-        };
-
-        let dest = wide(2);
+        let state = reader.take(population)?.to_vec();
+        let speed = reader.take(population)?.to_vec();
+        let edge = reader.u16s(population)?;
+        let offset = reader.u16s(population)?;
+        let dest = reader.u16s(population)?;
+        reader.take(population)?;
         Ok(Self::resume(
             Agents {
-                state: state.to_vec(),
-                speed: speed.to_vec(),
-                edge: wide(0),
-                offset: wide(1),
+                state,
+                speed,
+                edge,
+                offset,
                 home: dest.clone(),
                 dest,
                 trips: vec![0; population],

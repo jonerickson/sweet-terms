@@ -14,8 +14,8 @@ const WORK_SALT: u32 = 0x574F_524B;
 const WAKE_SALT: u32 = 0x57_414B;
 const DWELL_SALT: u32 = 0x4457_454C;
 
-// Placeholder behaviour until needs, schedules, and shop choice land: citizens wander their
-// neighbourhood at a brisk miniature pace and pause briefly between trips...
+// A citizen who is not bound for a shop wanders within this many blocks of home, or of work during
+// the working day, at a brisk miniature pace, and pauses briefly between trips.
 const NEIGHBOURHOOD_BLOCKS: u32 = 6;
 const MIN_SPEED: u32 = 96;
 const SPEED_SPREAD: u32 = 64;
@@ -265,7 +265,7 @@ impl World {
             let (dest, errand) = match self.market.choose(self.seed, here, agent, trip, time_of_day) {
                 Some(shop) => {
                     self.agents.errand[index] = shop.parcel + 1;
-                    (shop.door, self.market.errand_for(shop.parcel + 1))
+                    (shop.door, shop.concept as u8 + 1)
                 }
                 None => (self.choose_destination(here, self.anchor(index, time_of_day), roll), 0),
             };
@@ -324,6 +324,10 @@ impl World {
 
 /// A workplace for every citizen. Jobs gather where the city is built up: a block downtown
 /// employs many times what a block of houses does.
+///
+/// Unlike the rest of the simulation this is not integer arithmetic. `density_at_nodes` is `f64`
+/// and calls `exp`, `hypot` and `powi`, so a different maths library could round a density across
+/// a whole number of jobs and send citizens to work somewhere else.
 fn workplaces(city: &City, seed: u32, population: u32) -> Vec<u16> {
     let mut running = 0u32;
     let jobs: Vec<u32> = crate::skyline::density_at_nodes(city)

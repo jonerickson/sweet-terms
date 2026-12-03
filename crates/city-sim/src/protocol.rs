@@ -212,6 +212,76 @@ fn read_varint(bytes: &mut &[u8]) -> Result<u32, DecodeError> {
     Err(DecodeError::Malformed)
 }
 
+pub(crate) fn put_u16s(bytes: &mut Vec<u8>, values: &[u16]) {
+    bytes.reserve(values.len() * 2);
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
+pub(crate) fn put_u32s(bytes: &mut Vec<u8>, values: &[u32]) {
+    bytes.reserve(values.len() * 4);
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
+pub(crate) fn put_f32s(bytes: &mut Vec<u8>, values: &[f32]) {
+    bytes.reserve(values.len() * 4);
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
+/// Little-endian values taken off the front of a buffer; running out is `Truncated`.
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
+
+impl<'a> Reader<'a> {
+    pub(crate) fn take(&mut self, len: usize) -> Result<&'a [u8], DecodeError> {
+        let (taken, rest) = self.0.split_at_checked(len).ok_or(DecodeError::Truncated)?;
+        self.0 = rest;
+        Ok(taken)
+    }
+
+    pub(crate) fn u16(&mut self) -> Result<u16, DecodeError> {
+        Ok(u16::from_le_bytes(
+            self.take(2)?.try_into().expect("two bytes were taken"),
+        ))
+    }
+
+    pub(crate) fn u32(&mut self) -> Result<u32, DecodeError> {
+        Ok(u32::from_le_bytes(
+            self.take(4)?.try_into().expect("four bytes were taken"),
+        ))
+    }
+
+    pub(crate) fn u64(&mut self) -> Result<u64, DecodeError> {
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().expect("eight bytes were taken"),
+        ))
+    }
+
+    pub(crate) fn u16s(&mut self, count: usize) -> Result<Vec<u16>, DecodeError> {
+        let bytes = self.take(count.checked_mul(2).ok_or(DecodeError::Truncated)?)?;
+        Ok(bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect())
+    }
+
+    pub(crate) fn u32s(&mut self, count: usize) -> Result<Vec<u32>, DecodeError> {
+        let bytes = self.take(count.checked_mul(4).ok_or(DecodeError::Truncated)?)?;
+        Ok(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|quad| u32::from_le_bytes(*quad))
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

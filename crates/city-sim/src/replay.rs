@@ -6,7 +6,7 @@
 //! `u32`, seed `u32`; each citizen's starting intersection as `u16`; each tick frame prefixed by
 //! its length as `u32`; then the final state, edge, offset, destination, and speed columns.
 
-use crate::protocol;
+use crate::protocol::{self, put_u16s};
 use crate::world::World;
 
 const MAGIC: &[u8; 4] = b"RPLY";
@@ -32,7 +32,7 @@ pub fn record(world: &mut World, seed: u32, ticks: u32) -> Vec<u8> {
     bytes.extend_from_slice(&population.to_le_bytes());
     bytes.extend_from_slice(&ticks.to_le_bytes());
     bytes.extend_from_slice(&seed.to_le_bytes());
-    extend_u16s(&mut bytes, &world.agents.home);
+    put_u16s(&mut bytes, &world.agents.home);
 
     let mut departs = Vec::new();
     for _ in 0..ticks {
@@ -43,15 +43,11 @@ pub fn record(world: &mut World, seed: u32, ticks: u32) -> Vec<u8> {
     }
 
     bytes.extend_from_slice(&world.agents.state);
-    extend_u16s(&mut bytes, &world.agents.edge);
-    extend_u16s(&mut bytes, &world.agents.offset);
-    extend_u16s(&mut bytes, &world.agents.dest);
+    put_u16s(&mut bytes, &world.agents.edge);
+    put_u16s(&mut bytes, &world.agents.offset);
+    put_u16s(&mut bytes, &world.agents.dest);
     bytes.extend_from_slice(&world.agents.speed);
     bytes
-}
-
-fn extend_u16s(bytes: &mut Vec<u8>, values: &[u16]) {
-    bytes.extend(values.iter().flat_map(|value| value.to_le_bytes()));
 }
 
 #[cfg(test)]

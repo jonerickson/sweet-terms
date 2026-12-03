@@ -7,7 +7,7 @@
 //! walkers as `u32`, and each slot of the timing wheel as a `u32` count followed by its sleepers.
 
 use crate::city::City;
-use crate::protocol::DecodeError;
+use crate::protocol::{DecodeError, Reader, put_u16s, put_u32s};
 use crate::routing::Routing;
 use crate::world::{Agents, WHEEL_SLOTS, World};
 
@@ -32,13 +32,13 @@ impl World {
         bytes.extend_from_slice(&agents.state);
         bytes.extend_from_slice(&agents.speed);
         for column in [&agents.edge, &agents.offset, &agents.dest, &agents.home] {
-            bytes.extend(column.iter().flat_map(|value| value.to_le_bytes()));
+            put_u16s(&mut bytes, column);
         }
-        bytes.extend(agents.trips.iter().flat_map(|value| value.to_le_bytes()));
-        bytes.extend(self.walking.iter().flat_map(|agent| agent.to_le_bytes()));
+        put_u32s(&mut bytes, &agents.trips);
+        put_u32s(&mut bytes, &self.walking);
         for slot in &self.wheel {
             bytes.extend_from_slice(&(slot.len() as u32).to_le_bytes());
-            bytes.extend(slot.iter().flat_map(|agent| agent.to_le_bytes()));
+            put_u32s(&mut bytes, slot);
         }
         bytes
     }
@@ -92,54 +92,6 @@ impl World {
         }
 
         Ok(Self::resume(city, routing, agents, seed, tick, walking, wheel))
-    }
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, len: usize) -> Result<&'a [u8], DecodeError> {
-        let (taken, rest) = self.0.split_at_checked(len).ok_or(DecodeError::Truncated)?;
-        self.0 = rest;
-        Ok(taken)
-    }
-
-    fn u16(&mut self) -> Result<u16, DecodeError> {
-        Ok(u16::from_le_bytes(
-            self.take(2)?.try_into().expect("two bytes were taken"),
-        ))
-    }
-
-    fn u32(&mut self) -> Result<u32, DecodeError> {
-        Ok(u32::from_le_bytes(
-            self.take(4)?.try_into().expect("four bytes were taken"),
-        ))
-    }
-
-    fn u64(&mut self) -> Result<u64, DecodeError> {
-        Ok(u64::from_le_bytes(
-            self.take(8)?.try_into().expect("eight bytes were taken"),
-        ))
-    }
-
-    fn u16s(&mut self, count: usize) -> Result<Vec<u16>, DecodeError> {
-        let bytes = self.take(count.checked_mul(2).ok_or(DecodeError::Truncated)?)?;
-        Ok(bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect())
-    }
-
-    fn u32s(&mut self, count: usize) -> Result<Vec<u32>, DecodeError> {
-        let bytes = self.take(count.checked_mul(4).ok_or(DecodeError::Truncated)?)?;
-        Ok(bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|quad| u32::from_le_bytes(*quad))
-            .collect())
     }
 }
 

@@ -2,6 +2,7 @@
 //! grid of arterials and collectors, then local streets that thin out toward the edge of town,
 //! and a stadium on a superblock of its own beside the interchange.
 
+use crate::protocol::put_u16s;
 use crate::rng::SplitMix64;
 
 /// Positions and lengths are integers in 1/256 m.
@@ -231,11 +232,6 @@ impl City {
         self.stadium.map(|(column, row)| self.node_at(column + 1, row + 1))
     }
 
-    /// The class of the street an edge is one direction of.
-    pub fn road(&self, edge: u16) -> Road {
-        self.roads[usize::from(edge / 2)]
-    }
-
     /// Changes whenever the streets do, so that saved worlds are never resumed in another city.
     pub fn fingerprint(&self) -> u64 {
         self.to_bytes().iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
@@ -277,9 +273,7 @@ impl City {
             bytes.extend_from_slice(&edge.len.to_le_bytes());
         }
         for slots in &self.out_edges {
-            for slot in slots {
-                bytes.extend_from_slice(&slot.to_le_bytes());
-            }
+            put_u16s(&mut bytes, slots);
         }
         bytes.extend(self.roads.iter().map(|&road| road as u8));
         bytes.resize(bytes.len().next_multiple_of(4), 0);
